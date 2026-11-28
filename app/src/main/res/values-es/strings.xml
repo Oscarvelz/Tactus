@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tactus</string>
+    <string name="accessibility_desc">Permite desbloquear con los botones de volumen y, más adelante, el bloqueo avanzado. Tactus no recoge datos.</string>
+    <string name="widget_lock">Bloquear tacto</string>
+    <string name="notif_locked">El tacto está bloqueado</string>
+    <string name="notif_unlock">Desbloquear</string>
+    <string name="notif_channel">Bloqueo de tacto</string>
+</resources>

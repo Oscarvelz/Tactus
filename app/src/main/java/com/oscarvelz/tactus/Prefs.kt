@@ -1,0 +1,78 @@
+package com.oscarvelz.tactus
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** All lock state lives here, on disk, never only in memory.
+ *  That is the core persistence rule: any restart rebuilds the lock from these values. */
+
+private const val PREFS_FILE = "tactus_prefs"
+
+fun Context.sp(): SharedPreferences = getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
+
+var Context.lockActive: Boolean
+    get() = sp().getBoolean("lock_active", false)
+    set(v) { sp().edit().putBoolean("lock_active", v).apply() }
+
+/** FULL, EDGES or CUSTOM */
+var Context.lockMode: String
+    get() = sp().getString("lock_mode", "FULL") ?: "FULL"
+    set(v) { sp().edit().putString("lock_mode", v).apply() }
+
+/** FLOATING, VOLUME or BOTH */
+var Context.unlockMethod: String
+    get() = sp().getString("unlock_method", "BOTH") ?: "BOTH"
+    set(v) { sp().edit().putString("unlock_method", v).apply() }
+
+var Context.unlockTaps: Int
+    get() = sp().getInt("unlock_taps", 2)
+    set(v) { sp().edit().putInt("unlock_taps", v).apply() }
+
+var Context.volumeHoldSeconds: Int
+    get() = sp().getInt("volume_hold_seconds", 5)
+    set(v) { sp().edit().putInt("volume_hold_seconds", v).apply() }
+
+var Context.keepScreenOn: Boolean
+    get() = sp().getBoolean("keep_screen_on", true)
+    set(v) { sp().edit().putBoolean("keep_screen_on", v).apply() }
+
+var Context.disableVolumeKeys: Boolean
+    get() = sp().getBoolean("disable_volume_keys", false)
+    set(v) { sp().edit().putBoolean("disable_volume_keys", v).apply() }
+
+var Context.floatSizeDp: Int
+    get() = sp().getInt("float_size_dp", 56)
+    set(v) { sp().edit().putInt("float_size_dp", v).apply() }
+
+/** 0..100, opacity of the floating button when idle */
+var Context.floatIdleOpacity: Int
+    get() = sp().getInt("float_idle_opacity", 35)
+    set(v) { sp().edit().putInt("float_idle_opacity", v).apply() }
+
+var Context.showBlockIcon: Boolean
+    get() = sp().getBoolean("show_block_icon", true)
+    set(v) { sp().edit().putBoolean("show_block_icon", v).apply() }
+
+/** A custom lock zone as normalised rect (0..1). */
+data class Zone(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+var Context.customZones: List<Zone>
+    get() {
+        val raw = sp().getString("custom_zones", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return (0 until arr.length()).map { i ->
+            val o: JSONObject = arr.getJSONObject(i)
+            Zone(o.getDouble("l").toFloat(), o.getDouble("t").toFloat(),
+                 o.getDouble("r").toFloat(), o.getDouble("b").toFloat())
+        }
+    }
+    set(v) {
+        val arr = JSONArray()
+        v.forEach { z ->
+            arr.put(JSONObject().put("l", z.left.toDouble()).put("t", z.top.toDouble())
+                .put("r", z.right.toDouble()).put("b", z.bottom.toDouble()))
+        }
+        sp().edit().putString("custom_zones", arr.toString()).apply()
+    }

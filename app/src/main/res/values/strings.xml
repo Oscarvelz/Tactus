@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tactus</string>
+    <string name="accessibility_desc">Powers volume button unlock and, later, advanced lock. Tactus collects no data.</string>
+    <string name="widget_lock">Lock touch</string>
+    <string name="notif_locked">Touch is locked</string>
+    <string name="notif_unlock">Unlock</string>
+    <string name="notif_channel">Touch lock</string>
+</resources>

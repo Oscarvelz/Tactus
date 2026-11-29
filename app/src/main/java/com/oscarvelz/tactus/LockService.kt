@@ -50,10 +50,13 @@ class LockService : Service() {
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private val blockers = mutableListOf<View>()
+    private val waves = mutableListOf<RippleView>()
     private var centerSeal: SealView? = null
     private var intentionalStop = false
     private var tapCount = 0
-    private var lastTapAt = 0L
+    /** The counting window: every counted tap must land before this instant, or the count wipes.
+     *  Three seconds from the first tap, never extended. A tap cannot stay counted in a pocket. */
+    private var windowEndAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,7 +117,7 @@ class LockService : Service() {
         val v = View(this)
         v.setBackgroundColor(Color.TRANSPARENT)
         v.setOnTouchListener { _, ev ->
-            if (ev.action == MotionEvent.ACTION_DOWN) onLockedAreaTouched()
+            if (ev.action == MotionEvent.ACTION_DOWN) onLockedAreaTouched(ev.rawX, ev.rawY)
             true // eat every touch: that is the whole point
         }
         return v
@@ -154,7 +157,7 @@ class LockService : Service() {
     }
 
     private fun buildCenterSeal() {
-        val sizePx = (96 * resources.displayMetrics.density).toInt()
+        val sizePx = (sealSizeDp * resources.displayMetrics.density).toInt()
         val metrics = resources.displayMetrics
         val seal = SealView(this).apply {
             glassDisc = true
@@ -169,53 +172,82 @@ class LockService : Service() {
         wm.addView(seal, params)
     }
 
-    private fun onLockedAreaTouched() {
-        if (unlockMethod == "VOLUME" || !showBlockIcon) return
-        revealSeal()
+    private fun onLockedAreaTouched(x: Float, y: Float) {
+        if (!showBlockIcon) return
+        spawnWave(x, y)
+        if (unlockMethod != "VOLUME") revealSeal()
+    }
+
+    /** A wave where the finger landed: two rings run outward and fade. It takes no touches. */
+    private fun spawnWave(x: Float, y: Float) {
+        val sizePx = (170 * resources.displayMetrics.density).toInt()
+        val wave = RippleView(this)
+        val params = overlayParams(sizePx, sizePx, (x - sizePx / 2).toInt(), (y - sizePx / 2).toInt())
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        try { wm.addView(wave, params) } catch (_: Exception) { return }
+        waves.add(wave)
+        var step = 0
+        handler.post(object : Runnable {
+            override fun run() {
+                step++
+                wave.progress = step / 14f
+                wave.invalidate()
+                if (step < 14) handler.postDelayed(this, 45)
+                else {
+                    try { wm.removeView(wave) } catch (_: Exception) {}
+                    waves.remove(wave)
+                }
+            }
+        })
     }
 
     /** Call the Seal up at the centre: one ripple out from the heart, stopped at the ring. */
     private fun revealSeal() {
         val seal = centerSeal ?: return
-        val now = System.currentTimeMillis()
-        if (now - lastTapAt > 1500) { tapCount = 0; seal.tapFilled = 0 }
-        val wasHidden = seal.visibility != View.VISIBLE
+        if (seal.visibility == View.VISIBLE) return // already up: touches do not extend its life
         seal.visibility = View.VISIBLE
-        seal.alpha = 0.95f
+        seal.alpha = sealOpacityPct / 100f
         seal.tapSegments = unlockTaps
+        seal.tapFilled = tapCount
         seal.invalidate()
-        if (wasHidden) {
-            seal.ripple = 0f
-            var step = 0
-            handler.post(object : Runnable {
-                override fun run() {
-                    val s = centerSeal ?: return
-                    step++
-                    s.ripple = (step / 12f).coerceAtMost(1f)
-                    s.invalidate()
-                    if (step < 12) handler.postDelayed(this, 40)
-                    else { s.ripple = -1f; s.invalidate() }
-                }
-            })
-        }
-        scheduleSealHide()
+        seal.ripple = 0f
+        var step = 0
+        handler.post(object : Runnable {
+            override fun run() {
+                val s = centerSeal ?: return
+                step++
+                s.ripple = (step / 12f).coerceAtMost(1f)
+                s.invalidate()
+                if (step < 12) handler.postDelayed(this, 40)
+                else { s.ripple = -1f; s.invalidate() }
+            }
+        })
+        // If a count is running, the window's end rules the hide. Otherwise the seal rests 4 seconds.
+        val now = System.currentTimeMillis()
+        val hideAt = if (windowEndAt > now) windowEndAt else now + 4000
+        scheduleSealHideAt(hideAt)
     }
 
-    private fun scheduleSealHide() {
+    private fun scheduleSealHideAt(wallTimeMs: Long) {
         handler.removeCallbacksAndMessages("sealHide")
+        val delay = (wallTimeMs - System.currentTimeMillis()).coerceAtLeast(0)
         handler.postAtTime({
             centerSeal?.let { it.visibility = View.GONE; it.tapFilled = 0; it.invalidate() }
             tapCount = 0
-        }, "sealHide", android.os.SystemClock.uptimeMillis() + 2800)
+            windowEndAt = 0L
+        }, "sealHide", android.os.SystemClock.uptimeMillis() + delay)
     }
 
     private fun onSealTapped() {
         val now = System.currentTimeMillis()
-        if (now - lastTapAt > 1500) tapCount = 0
-        lastTapAt = now
+        if (now > windowEndAt) {
+            // A new count opens its own three-second window. Nothing older counts.
+            tapCount = 0
+            windowEndAt = now + 3000
+        }
         tapCount++
         centerSeal?.let { it.tapSegments = unlockTaps; it.tapFilled = tapCount; it.invalidate() }
-        scheduleSealHide()
+        scheduleSealHideAt(windowEndAt)
         if (tapCount >= unlockTaps) doUnlock()
     }
 
@@ -227,6 +259,8 @@ class LockService : Service() {
     private fun teardown() {
         blockers.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
         blockers.clear()
+        waves.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
+        waves.clear()
         centerSeal?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         centerSeal = null
         handler.removeCallbacksAndMessages(null)

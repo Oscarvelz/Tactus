@@ -5,6 +5,8 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -104,6 +106,83 @@ fun TextView.styleChip(selected: Boolean) {
 
 fun View.padAll(l: Int, t: Int, r: Int, b: Int) {
     setPadding(context.dp(l), context.dp(t), context.dp(r), context.dp(b))
+}
+
+// ---- Shared screen builders (used by the home hub and every room) ----
+
+fun android.app.Activity.sectionLabel(text: String): TextView = TextView(this).apply {
+    this.text = text; tSection()
+    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        topMargin = dp(24); bottomMargin = dp(8); leftMargin = dp(4)
+    }
+}
+
+fun android.app.Activity.chipRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
+    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    val chips = mutableListOf<TextView>()
+    options.forEachIndexed { i, name ->
+        val chip = TextView(this).apply {
+            text = name
+            styleChip(i == selected)
+            setOnClickListener {
+                chips.forEachIndexed { j, c -> c.styleChip(j == i) }
+                onSelect(i)
+            }
+        }
+        chips.add(chip)
+        row.addView(chip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            if (i > 0) leftMargin = dp(8)
+        })
+    }
+    return row
+}
+
+fun android.app.Activity.sliderCard(title: String, min: Int, max: Int, value: Int, format: (Int) -> String, onChange: (Int) -> Unit): LinearLayout {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 12)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+    }
+    val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    head.addView(TextView(this).apply { text = title; tBody() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    val valLabel = TextView(this).apply { text = format(value); setTextColor(pal().accentBright); textSize = 14f }
+    head.addView(valLabel)
+    card.addView(head)
+    card.addView(SeekBar(this).apply {
+        this.max = max - min; progress = value - min
+        tintSeek()
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, pr: Int, u: Boolean) { valLabel.text = format(pr + min); onChange(pr + min) }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+    })
+    return card
+}
+
+fun android.app.Activity.switchCard(title: String, checked: Boolean, onChange: (Boolean) -> Unit): LinearLayout {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+        background = card(); padAll(16, 14, 16, 14)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+    }
+    card.addView(TextView(this).apply { text = title; tBody() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    card.addView(Switch(this).apply {
+        isChecked = checked; tintSwitch()
+        setOnCheckedChangeListener { _, v -> onChange(v) }
+    })
+    return card
+}
+
+/** A room header: back word at the left, the room's name under it. */
+fun android.app.Activity.roomHeader(root: LinearLayout, title: String) {
+    root.addView(TextView(this).apply {
+        text = "‹  TACTUS"; textSize = 13f; letterSpacing = 0.22f
+        setTextColor(pal().accentBright); setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setOnClickListener { finish() }
+    })
+    root.addView(TextView(this).apply {
+        text = title; tTitle(); setPadding(0, dp(10), 0, dp(4))
+    })
 }
 
 /** A full-width door button: a card you tap. */

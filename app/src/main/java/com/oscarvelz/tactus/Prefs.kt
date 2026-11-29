@@ -34,6 +34,16 @@ var Context.panelGuard: Boolean
     get() = sp().getBoolean("panel_guard", true)
     set(v) { sp().edit().putBoolean("panel_guard", v).apply() }
 
+/** Size of the centre seal on the locked screen, dp. */
+var Context.sealSizeDp: Int
+    get() = sp().getInt("seal_size_dp", 76)
+    set(v) { sp().edit().putInt("seal_size_dp", v).apply() }
+
+/** Opacity of the centre seal on the locked screen, 20..100 percent. */
+var Context.sealOpacityPct: Int
+    get() = sp().getInt("seal_opacity_pct", 95)
+    set(v) { sp().edit().putInt("seal_opacity_pct", v).apply() }
+
 var Context.unlockTaps: Int
     get() = sp().getInt("unlock_taps", 2)
     set(v) { sp().edit().putInt("unlock_taps", v).apply() }

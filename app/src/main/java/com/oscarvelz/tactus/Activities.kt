@@ -23,6 +23,13 @@ import android.widget.Toast
  * The original app explains this in text. We show the live battery state and open the real settings.
  */
 class SurvivalActivity : Activity() {
+    private var permRefresh: (() -> Unit)? = null
+
+    override fun onResume() {
+        super.onResume()
+        permRefresh?.invoke()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
@@ -36,9 +43,38 @@ class SurvivalActivity : Activity() {
             tBody(); setPadding(0, dp(12), 0, dp(16))
         })
 
+        // The two permissions the lock stands on, each with its own door.
+        val permCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
+        }
+        val permStatus = TextView(this).apply { textSize = 15f }
+        fun refreshPerms() {
+            val overlay = Settings.canDrawOverlays(this@SurvivalActivity)
+            val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+            val mine = android.content.ComponentName(this@SurvivalActivity, LockAccessibilityService::class.java).flattenToString()
+            val a11y = enabled.split(':').any { it.equals(mine, ignoreCase = true) }
+            permStatus.text = "Overlay ${if (overlay) "●" else "○"}    Volume key & panel guard ${if (a11y) "●" else "○"}"
+            permStatus.setTextColor(if (overlay && a11y) pal().accentBright else pal().danger)
+        }
+        refreshPerms()
+        permCard.addView(permStatus)
+        permCard.addView(Button(this).apply {
+            text = "Display over other apps"
+            tDoor()
+            setOnClickListener { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
+        permCard.addView(Button(this).apply {
+            text = "Accessibility (volume key, panel guard)"
+            tDoor()
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        root.addView(permCard)
+        permRefresh = { refreshPerms() }
+
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
         }
         val batteryStatus = TextView(this).apply { textSize = 15f }
         fun refresh() {

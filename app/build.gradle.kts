@@ -10,8 +10,20 @@ android {
         applicationId = "com.oscarvelz.tactus"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.1.1"
+    }
+    // One fixed signing key for every build, kept in the repo (debug.p12).
+    // Without this, each CI runner invents a new debug key and Android
+    // refuses to install the new build as an update over the previous one.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.p12")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
     }
     buildTypes {
         release { isMinifyEnabled = false }

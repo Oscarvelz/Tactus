@@ -19,13 +19,14 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 
 /**
  * The lock itself: a foreground service holding overlay windows that eat every touch.
  * The screen underneath keeps playing and stays on; touches do nothing.
+ * The way back in is the Seal at the centre of the screen: a touch anywhere calls it up,
+ * and tapping the Seal the set number of times unlocks. There is no floating bubble.
  */
 class LockService : Service() {
 
@@ -49,8 +50,7 @@ class LockService : Service() {
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private val blockers = mutableListOf<View>()
-    private var floatButton: SealView? = null
-    private var hintView: SealView? = null
+    private var centerSeal: SealView? = null
     private var intentionalStop = false
     private var tapCount = 0
     private var lastTapAt = 0L
@@ -144,7 +144,7 @@ class LockService : Service() {
             }
             else -> addBlocker(overlayParams(fullW, fullH))
         }
-        if (unlockMethod != "VOLUME") buildFloatButton()
+        if (unlockMethod != "VOLUME") buildCenterSeal()
     }
 
     private fun addBlocker(params: WindowManager.LayoutParams) {
@@ -153,79 +153,69 @@ class LockService : Service() {
         wm.addView(v, params)
     }
 
-    private fun buildFloatButton() {
-        val sizeDp = floatSizeDp
-        val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
-        val btn = SealView(this).apply {
+    private fun buildCenterSeal() {
+        val sizePx = (96 * resources.displayMetrics.density).toInt()
+        val metrics = resources.displayMetrics
+        val seal = SealView(this).apply {
             glassDisc = true
+            locked = true
             tapSegments = unlockTaps
             tapFilled = 0
-            alpha = 0f // hidden until the locked area is touched
-            setOnClickListener { onFloatTapped() }
+            visibility = View.GONE
+            setOnClickListener { onSealTapped() }
         }
-        val metrics = resources.displayMetrics
-        val params = overlayParams(sizePx, sizePx, metrics.widthPixels - sizePx - 16, metrics.heightPixels / 2)
-        params.gravity = Gravity.TOP or Gravity.START
-        floatButton = btn
-        wm.addView(btn, params)
+        val params = overlayParams(sizePx, sizePx, (metrics.widthPixels - sizePx) / 2, (metrics.heightPixels - sizePx) / 2)
+        centerSeal = seal
+        wm.addView(seal, params)
     }
 
     private fun onLockedAreaTouched() {
-        if (showBlockIcon) flashHint()
-        revealFloatButton()
+        if (unlockMethod == "VOLUME" || !showBlockIcon) return
+        revealSeal()
     }
 
-    private fun flashHint() {
-        // The Seal in the centre: one ripple runs out from the heart and stops at the ring.
-        if (hintView != null) return
-        val hint = SealView(this).apply {
-            glassDisc = true
-            locked = true
-            ripple = 0f
-            alpha = 0.95f
+    /** Call the Seal up at the centre: one ripple out from the heart, stopped at the ring. */
+    private fun revealSeal() {
+        val seal = centerSeal ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastTapAt > 1500) { tapCount = 0; seal.tapFilled = 0 }
+        val wasHidden = seal.visibility != View.VISIBLE
+        seal.visibility = View.VISIBLE
+        seal.alpha = 0.95f
+        seal.tapSegments = unlockTaps
+        seal.invalidate()
+        if (wasHidden) {
+            seal.ripple = 0f
+            var step = 0
+            handler.post(object : Runnable {
+                override fun run() {
+                    val s = centerSeal ?: return
+                    step++
+                    s.ripple = (step / 12f).coerceAtMost(1f)
+                    s.invalidate()
+                    if (step < 12) handler.postDelayed(this, 40)
+                    else { s.ripple = -1f; s.invalidate() }
+                }
+            })
         }
-        val size = (76 * resources.displayMetrics.density).toInt()
-        val metrics = resources.displayMetrics
-        val params = overlayParams(size, size, (metrics.widthPixels - size) / 2, (metrics.heightPixels - size) / 2)
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        hintView = hint
-        try { wm.addView(hint, params) } catch (_: Exception) { hintView = null; return }
-        // Animate the ripple in small steps, then fade the medallion away.
-        var step = 0
-        handler.post(object : Runnable {
-            override fun run() {
-                val h = hintView ?: return
-                step++
-                h.ripple = step / 12f
-                if (step >= 12) h.alpha = 0.95f - (step - 12) / 6f * 0.95f
-                h.invalidate()
-                if (step < 18) handler.postDelayed(this, 45)
-                else removeHint()
-            }
-        })
+        scheduleSealHide()
     }
 
-    private fun removeHint() {
-        hintView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        hintView = null
-    }
-
-    private fun revealFloatButton() {
-        val btn = floatButton ?: return
-        btn.alpha = 1f
-        handler.removeCallbacksAndMessages("idle")
+    private fun scheduleSealHide() {
+        handler.removeCallbacksAndMessages("sealHide")
         handler.postAtTime({
-            btn.alpha = floatIdleOpacity / 100f
-        }, "idle", android.os.SystemClock.uptimeMillis() + 2000)
+            centerSeal?.let { it.visibility = View.GONE; it.tapFilled = 0; it.invalidate() }
+            tapCount = 0
+        }, "sealHide", android.os.SystemClock.uptimeMillis() + 2800)
     }
 
-    private fun onFloatTapped() {
+    private fun onSealTapped() {
         val now = System.currentTimeMillis()
         if (now - lastTapAt > 1500) tapCount = 0
         lastTapAt = now
         tapCount++
-        floatButton?.let { it.tapSegments = unlockTaps; it.tapFilled = tapCount; it.invalidate() }
-        revealFloatButton()
+        centerSeal?.let { it.tapSegments = unlockTaps; it.tapFilled = tapCount; it.invalidate() }
+        scheduleSealHide()
         if (tapCount >= unlockTaps) doUnlock()
     }
 
@@ -237,9 +227,9 @@ class LockService : Service() {
     private fun teardown() {
         blockers.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
         blockers.clear()
-        floatButton?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        floatButton = null
-        removeHint()
+        centerSeal?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        centerSeal = null
+        handler.removeCallbacksAndMessages(null)
         isRunning = false
     }
 

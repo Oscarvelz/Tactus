@@ -36,9 +36,9 @@ class MainActivity : Activity() {
     private var holding = false
 
     private val modes = listOf("FULL", "EDGES", "CUSTOM")
-    private val modeNames = listOf("Full screen", "Edges", "My areas")
-    private val methods = listOf("BOTH", "FLOATING", "VOLUME")
-    private val methodNames = listOf("Button + volume", "Button only", "Volume only")
+    private val modeNames = listOf("Whole screen", "Screen edges", "My zones")
+    private val methods = listOf("BOTH", "SEAL", "VOLUME")
+    private val methodNames = listOf("Seal + volume key", "Center seal only", "Volume key only")
 
     private lateinit var floatCards: List<View>
     private lateinit var volumeCards: List<View>
@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         }
         plinth.addView(modeChips, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) })
         editAreasRow = TextView(this).apply {
-            text = "Edit my lock areas  ›"
+            text = "Draw my zones  ›"
             styleChip(false)
             setOnClickListener { startActivity(Intent(this@MainActivity, CustomAreaActivity::class.java)) }
         }
@@ -121,21 +121,19 @@ class MainActivity : Activity() {
         }
 
         // UNLOCK
-        root.addView(sectionLabel("UNLOCK"))
+        root.addView(sectionLabel("UNLOCKING"))
         val methodCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
         }
-        methodCard.addView(TextView(this).apply { text = "Unlock with"; tBody() })
+        methodCard.addView(TextView(this).apply { text = "Your way back in"; tBody() })
         methodCard.addView(chipRow(methodNames, methods.indexOf(unlockMethod).coerceAtLeast(0)) { i ->
             unlockMethod = methods[i]; refreshMethodVisibility()
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(methodCard)
 
-        val tapsCard = sliderCard("Floating button: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
-        val sizeCard = sliderCard("Floating button size", 0, 48, floatSizeDp - 40, { "${it + 40} dp" }) { floatSizeDp = it + 40 }
-        val opCard = sliderCard("Floating button idle opacity", 0, 100, floatIdleOpacity, { "$it%" }) { floatIdleOpacity = it }
-        val holdCard = sliderCard("Volume hold to unlock", 0, 7, volumeHoldSeconds - 3, { "${it + 3} s" }) { volumeHoldSeconds = it + 3 }
-        floatCards = listOf(tapsCard, sizeCard, opCard)
+        val tapsCard = sliderCard("Center seal: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
+        val holdCard = sliderCard("Volume key: hold time to unlock", 0, 7, volumeHoldSeconds - 3, { "${it + 3} s" }) { volumeHoldSeconds = it + 3 }
+        floatCards = listOf(tapsCard)
         volumeCards = listOf(holdCard)
         floatCards.forEach { root.addView(it) }
         volumeCards.forEach { root.addView(it) }
@@ -143,7 +141,8 @@ class MainActivity : Activity() {
         // SCREEN
         root.addView(sectionLabel("SCREEN"))
         root.addView(switchCard("Keep screen on while locked", keepScreenOn) { keepScreenOn = it })
-        root.addView(switchCard("Show the seal when a locked area is touched", showBlockIcon) { showBlockIcon = it })
+        root.addView(switchCard("Show the center seal when the screen is touched", showBlockIcon) { showBlockIcon = it })
+        root.addView(switchCard("Block the notification panel while locked", panelGuard) { panelGuard = it })
         root.addView(switchCard("Disable volume keys while locked", disableVolumeKeys) { disableVolumeKeys = it })
 
         // APPEARANCE
@@ -163,7 +162,7 @@ class MainActivity : Activity() {
         root.addView(doorCard("Display over other apps", { overlayState() }) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-        root.addView(doorCard("Accessibility (volume unlock)", { a11yState() }) {
+        root.addView(doorCard("Accessibility (volume key, panel guard)", { a11yState() }) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         root.addView(doorCard("Stop the lock from disappearing", { batteryState() }) {
@@ -302,7 +301,7 @@ class MainActivity : Activity() {
     private fun refreshMethodVisibility() {
         val m = unlockMethod
         floatCards.forEach { it.visibility = if (m == "VOLUME") View.GONE else View.VISIBLE }
-        volumeCards.forEach { it.visibility = if (m == "FLOATING") View.GONE else View.VISIBLE }
+        volumeCards.forEach { it.visibility = if (m == "SEAL") View.GONE else View.VISIBLE }
     }
 
     // ---- builders ----

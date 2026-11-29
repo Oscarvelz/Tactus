@@ -21,10 +21,18 @@ var Context.lockMode: String
     get() = sp().getString("lock_mode", "FULL") ?: "FULL"
     set(v) { sp().edit().putString("lock_mode", v).apply() }
 
-/** FLOATING, VOLUME or BOTH */
+/** SEAL, VOLUME or BOTH (the 1.1 floating button was renamed SEAL in 1.2) */
 var Context.unlockMethod: String
-    get() = sp().getString("unlock_method", "BOTH") ?: "BOTH"
+    get() {
+        val raw = sp().getString("unlock_method", "BOTH") ?: "BOTH"
+        return if (raw == "FLOATING") "SEAL" else raw
+    }
     set(v) { sp().edit().putString("unlock_method", v).apply() }
+
+/** While locked, slam the notification panel shut the moment it opens. */
+var Context.panelGuard: Boolean
+    get() = sp().getBoolean("panel_guard", true)
+    set(v) { sp().edit().putBoolean("panel_guard", v).apply() }
 
 var Context.unlockTaps: Int
     get() = sp().getInt("unlock_taps", 2)

@@ -49,8 +49,8 @@ class LockService : Service() {
     private lateinit var wm: WindowManager
     private val handler = Handler(Looper.getMainLooper())
     private val blockers = mutableListOf<View>()
-    private var floatButton: TextView? = null
-    private var hintView: TextView? = null
+    private var floatButton: SealView? = null
+    private var hintView: SealView? = null
     private var intentionalStop = false
     private var tapCount = 0
     private var lastTapAt = 0L
@@ -156,11 +156,10 @@ class LockService : Service() {
     private fun buildFloatButton() {
         val sizeDp = floatSizeDp
         val sizePx = (sizeDp * resources.displayMetrics.density).toInt()
-        val btn = TextView(this).apply {
-            text = "🔒"
-            textSize = 22f
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xCC222222.toInt())
+        val btn = SealView(this).apply {
+            glassDisc = true
+            tapSegments = unlockTaps
+            tapFilled = 0
             alpha = 0f // hidden until the locked area is touched
             setOnClickListener { onFloatTapped() }
         }
@@ -177,20 +176,33 @@ class LockService : Service() {
     }
 
     private fun flashHint() {
-        // A short, quiet "this is locked" sign in the centre, then gone.
+        // The Seal in the centre: one ripple runs out from the heart and stops at the ring.
         if (hintView != null) return
-        val hint = TextView(this).apply {
-            text = "🔒"
-            textSize = 34f
-            alpha = 0.85f
+        val hint = SealView(this).apply {
+            glassDisc = true
+            locked = true
+            ripple = 0f
+            alpha = 0.95f
         }
-        val size = (64 * resources.displayMetrics.density).toInt()
+        val size = (76 * resources.displayMetrics.density).toInt()
         val metrics = resources.displayMetrics
         val params = overlayParams(size, size, (metrics.widthPixels - size) / 2, (metrics.heightPixels - size) / 2)
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         hintView = hint
         try { wm.addView(hint, params) } catch (_: Exception) { hintView = null; return }
-        handler.postDelayed({ removeHint() }, 650)
+        // Animate the ripple in small steps, then fade the medallion away.
+        var step = 0
+        handler.post(object : Runnable {
+            override fun run() {
+                val h = hintView ?: return
+                step++
+                h.ripple = step / 12f
+                if (step >= 12) h.alpha = 0.95f - (step - 12) / 6f * 0.95f
+                h.invalidate()
+                if (step < 18) handler.postDelayed(this, 45)
+                else removeHint()
+            }
+        })
     }
 
     private fun removeHint() {
@@ -212,6 +224,7 @@ class LockService : Service() {
         if (now - lastTapAt > 1500) tapCount = 0
         lastTapAt = now
         tapCount++
+        floatButton?.let { it.tapSegments = unlockTaps; it.tapFilled = tapCount; it.invalidate() }
         revealFloatButton()
         if (tapCount >= unlockTaps) doUnlock()
     }

@@ -2,9 +2,14 @@ package com.oscarvelz.tactus
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
@@ -14,8 +19,11 @@ import android.widget.Toast
  * 1. Volume hold unlock: while locked, holding either volume key for the set time unlocks.
  *    A 10 second hold is always honoured as the emergency rescue, whatever the settings say.
  * 2. Swallow volume key presses while locked, if the user asked for hardware keys disabled.
- * 3. Panel guard: while locked, the moment the notification panel opens, dismiss it,
- *    so quick settings tiles cannot be tapped behind the lock.
+ * 3. Panel guard: while locked, the moment the notification panel starts to
+ *    appear, dismiss it — three times across its opening animation, because
+ *    one early dismiss gets swallowed on some phones. A thin strip in the
+ *    accessibility layer also sits over the top edge, where the pull begins,
+ *    and eats that gesture before it becomes a pull.
  * It reads no screen content (canRetrieveWindowContent is false) and collects nothing.
  */
 class LockAccessibilityService : AccessibilityService() {
@@ -23,19 +31,95 @@ class LockAccessibilityService : AccessibilityService() {
     private var volumeDownAt = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var pendingUnlock: Runnable? = null
-    private var lastPanelDismissAt = 0L
+    private var lastPanelAt = 0L
+    private var topStrip: View? = null
+    private var polling = false
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || !lockActive || !panelGuard) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (event.packageName?.toString() != "com.android.systemui") return
-        val now = System.currentTimeMillis()
-        if (now - lastPanelDismissAt < 500) return
-        lastPanelDismissAt = now
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        startPolling()
+    }
+
+    override fun onDestroy() {
+        polling = false
+        removeStrip()
+        super.onDestroy()
+    }
+
+    private fun startPolling() {
+        if (polling) return
+        polling = true
+        handler.post(object : Runnable {
+            override fun run() {
+                if (!polling) return
+                syncStrip()
+                handler.postDelayed(this, 1500)
+            }
+        })
+    }
+
+    private fun statusBarHeightPx(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val h = if (id > 0) resources.getDimensionPixelSize(id) else 0
+        return if (h > 0) h else (24 * resources.displayMetrics.density).toInt()
+    }
+
+    /** A transparent strip over the top edge, in the accessibility layer. */
+    private fun syncStrip() {
+        val want = lockActive && panelGuard
+        if (want && topStrip == null) {
+            val wm = getSystemService(WindowManager::class.java) ?: return
+            val v = View(this).apply {
+                setBackgroundColor(0)
+                setOnTouchListener { _, _ -> true }
+            }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                statusBarHeightPx() + (10 * resources.displayMetrics.density).toInt(),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP }
+            try {
+                wm.addView(v, lp)
+                topStrip = v
+            } catch (e: Exception) {
+                topStrip = null
+            }
+        } else if (!want && topStrip != null) {
+            removeStrip()
         }
     }
+
+    private fun removeStrip() {
+        val v = topStrip ?: return
+        topStrip = null
+        try { getSystemService(WindowManager::class.java)?.removeView(v) } catch (e: Exception) { /* already gone */ }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        syncStrip()
+        if (event == null || !lockActive || !panelGuard) return
+        if (Build.VERSION.SDK_INT < 31) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
+        if (event.packageName?.toString() != "com.android.systemui") return
+        val now = System.currentTimeMillis()
+        if (now - lastPanelAt < 900) return
+        lastPanelAt = now
+        // The shade takes a few hundred ms to open; dismiss across the whole
+        // animation so at least one shot lands after it has settled.
+        dismissShade()
+        handler.postDelayed({ dismissShade() }, 180)
+        handler.postDelayed({ dismissShade() }, 450)
+    }
+
+    private fun dismissShade() {
+        try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (e: Exception) { /* not available */ }
+    }
+
     override fun onInterrupt() {}
 
     override fun onKeyEvent(event: KeyEvent): Boolean {

@@ -38,6 +38,8 @@ class MainActivity : Activity() {
     private var holdStart = 0L
     private var holding = false
 
+    private companion object { const val TILE_H = 158 }
+
     private val modes = listOf("FULL", "EDGES", "CUSTOM")
     private val modeNames = listOf("Whole screen", "Screen edges", "My zones")
 
@@ -141,9 +143,12 @@ class MainActivity : Activity() {
     }
 
     private fun doorRow(left: LinearLayout, right: LinearLayout): LinearLayout {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(TILE_H)).apply { topMargin = dp(12) }
+        }
+        row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        row.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = dp(12) })
         return row
     }
 
@@ -152,7 +157,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = card()
             padAll(14, 14, 14, 14)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener { onClick() }
         }
         val glyph = GlyphView(this, kind)

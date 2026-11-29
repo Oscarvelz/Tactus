@@ -33,9 +33,9 @@ class SealView(ctx: Context) : View(ctx) {
 
     // Ridge shapes: (radius fraction, start angle, sweep) — fixed so the mark is always the same mark.
     private val ridges = listOf(
-        Triple(0.30, -30f, 300f), Triple(0.40, 15f, 285f), Triple(0.50, -55f, 310f),
-        Triple(0.60, 30f, 270f), Triple(0.69, -15f, 295f), Triple(0.78, 55f, 255f),
-        Triple(0.86, -40f, 300f)
+        Triple(0.30f, -30f, 300f), Triple(0.40f, 15f, 285f), Triple(0.50f, -55f, 310f),
+        Triple(0.60f, 30f, 270f), Triple(0.69f, -15f, 295f), Triple(0.78f, 55f, 255f),
+        Triple(0.86f, -40f, 300f)
     )
 
     override fun onDraw(canvas: Canvas) {

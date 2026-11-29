@@ -160,15 +160,15 @@ class MainActivity : Activity() {
 
         // STAYING ALIVE
         root.addView(sectionLabel("STAYING ALIVE"))
-        root.addView(doorCard("Display over other apps") { overlayState() }) {
+        root.addView(doorCard("Display over other apps", { overlayState() }) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }
-        root.addView(doorCard("Accessibility (volume unlock)") { a11yState() }) {
+        })
+        root.addView(doorCard("Accessibility (volume unlock)", { a11yState() }) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        root.addView(doorCard("Stop the lock from disappearing") { batteryState() }) {
+        })
+        root.addView(doorCard("Stop the lock from disappearing", { batteryState() }) {
             startActivity(Intent(this, SurvivalActivity::class.java))
-        }
+        })
 
         // Closing card: the promise, inside a card, not loose text.
         val promise = LinearLayout(this).apply {

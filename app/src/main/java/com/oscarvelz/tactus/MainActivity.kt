@@ -262,7 +262,7 @@ class MainActivity : Activity() {
         handler.post(object : Runnable {
             override fun run() {
                 if (!holding) return
-                val f = (System.currentTimeMillis() - holdStart) / 900f
+                val f = (System.currentTimeMillis() - holdStart) / (homeHoldSeconds * 1000f)
                 seal.ringProgress = f.coerceAtMost(1f)
                 seal.invalidate()
                 if (f >= 1f) {

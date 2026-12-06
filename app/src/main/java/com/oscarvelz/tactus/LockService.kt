@@ -697,10 +697,18 @@ class LockService : Service() {
         val seal = SealView(hostCtx()).apply {
             glassDisc = true
             locked = true
-            tapSegments = unlockTaps
+            tapSegments = if (sealGesture == "HOLD") 0 else unlockTaps
             tapFilled = 0
             visibility = View.GONE
-            setOnClickListener { onSealTapped() }
+            if (sealGesture == "HOLD") {
+                setOnTouchListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { startSealHold(); true }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { cancelSealHold(); true }
+                        else -> true
+                    }
+                }
+            } else setOnClickListener { onSealTapped() }
         }
         val params = overlayParams(sizePx, sizePx, (fullW - sizePx) / 2, (fullH - sizePx) / 2)
         centerSeal = seal
@@ -743,7 +751,7 @@ class LockService : Service() {
         if (seal.visibility == View.VISIBLE) return // already up: touches do not extend its life
         seal.visibility = View.VISIBLE
         seal.alpha = sealOpacityPct / 100f
-        seal.tapSegments = unlockTaps
+        seal.tapSegments = if (sealGesture == "HOLD") 0 else unlockTaps
         seal.tapFilled = tapCount
         seal.invalidate()
         seal.ripple = 0f
@@ -768,10 +776,43 @@ class LockService : Service() {
         handler.removeCallbacksAndMessages("sealHide")
         val delay = (wallTimeMs - System.currentTimeMillis()).coerceAtLeast(0)
         handler.postAtTime({
-            centerSeal?.let { it.visibility = View.GONE; it.tapFilled = 0; it.invalidate() }
+            centerSeal?.let { it.visibility = View.GONE; it.tapFilled = 0; it.ringProgress = 0f; it.invalidate() }
             tapCount = 0
             windowEndAt = 0L
         }, "sealHide", android.os.SystemClock.uptimeMillis() + delay)
+    }
+
+    private var sealHolding = false
+    private var sealHoldStart = 0L
+
+    /** Press and hold the centre seal: the rim fills over the chosen seconds;
+     *  a full rim opens the lock. Let go early and the fill empties. */
+    private fun startSealHold() {
+        if (centerSeal == null) return
+        sealHolding = true
+        sealHoldStart = System.currentTimeMillis()
+        handler.removeCallbacksAndMessages("sealHide") // the seal rests while the finger is down
+        handler.post(object : Runnable {
+            override fun run() {
+                if (!sealHolding) return
+                val s = centerSeal ?: return
+                val f = (System.currentTimeMillis() - sealHoldStart) / (sealHoldSeconds * 1000f)
+                s.ringProgress = f.coerceAtMost(1f)
+                s.invalidate()
+                if (f >= 1f) {
+                    sealHolding = false
+                    s.ringProgress = 0f
+                    doUnlock()
+                } else handler.postDelayed(this, 16)
+            }
+        })
+    }
+
+    private fun cancelSealHold() {
+        if (!sealHolding) return
+        sealHolding = false
+        centerSeal?.let { it.ringProgress = 0f; it.invalidate() }
+        scheduleSealHideAt(System.currentTimeMillis() + 4000)
     }
 
     private fun onSealTapped() {
@@ -801,6 +842,7 @@ class LockService : Service() {
         centerSeal?.let { removeWindow(it) }
         centerSeal = null
         handler.removeCallbacksAndMessages(null)
+        sealHolding = false
         tapCount = 0
         windowEndAt = 0L
         isRunning = false

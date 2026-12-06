@@ -26,8 +26,12 @@ private fun Activity.roomRoot(): LinearLayout {
 class UnlockActivity : Activity() {
     private val methods = listOf("BOTH", "SEAL", "VOLUME")
     private val methodNames = listOf("Seal + volume key", "Center seal only", "Volume key only")
-    private lateinit var sealCards: List<View>
-    private lateinit var volumeCards: List<View>
+    private lateinit var gestureCard: View
+    private lateinit var tapsCard: View
+    private lateinit var sealHoldCard: View
+    private lateinit var sizeCard: View
+    private lateinit var opCard: View
+    private lateinit var volumeHoldCard: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +48,17 @@ class UnlockActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(methodCard)
 
+        val gCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+        }
+        gCard.addView(TextView(this).apply { text = "How the center seal opens"; tBody() })
+        gCard.addView(chipRow(listOf("Counted taps", "Press and hold"), if (sealGesture == "HOLD") 1 else 0) { i ->
+            sealGesture = if (i == 1) "HOLD" else "TAPS"; refreshVisibility()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
+        gestureCard = gCard
+        root.addView(gestureCard)
+
         root.addView(switchCard("Floating bubble, movable among six places", bubbleEnabled) {
             bubbleEnabled = it
             LockService.standby(this@UnlockActivity)
@@ -53,21 +68,24 @@ class UnlockActivity : Activity() {
             LockService.standby(this@UnlockActivity)
         })
 
-        val tapsCard = sliderCard("Center seal: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
-        val sizeCard = sliderCard("Center seal size", 56, 140, sealSizeDp, { "$it dp" }) { sealSizeDp = it }
-        val opCard = sliderCard("Center seal transparency", 20, 100, sealOpacityPct, { "$it%" }) { sealOpacityPct = it }
-        val holdCard = sliderCard("Volume key: hold time to unlock", 0, 7, volumeHoldSeconds - 3, { "${it + 3} s" }) { volumeHoldSeconds = it + 3 }
-        sealCards = listOf(tapsCard, sizeCard, opCard)
-        volumeCards = listOf(holdCard)
-        sealCards.forEach { root.addView(it) }
-        volumeCards.forEach { root.addView(it) }
+        tapsCard = sliderCard("Center seal: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
+        sealHoldCard = sliderCard("Center seal: hold time to unlock", 0, 4, sealHoldSeconds - 1, { "${it + 1} s" }) { sealHoldSeconds = it + 1 }
+        sizeCard = sliderCard("Center seal size", 56, 140, sealSizeDp, { "$it dp" }) { sealSizeDp = it }
+        opCard = sliderCard("Center seal transparency", 20, 100, sealOpacityPct, { "$it%" }) { sealOpacityPct = it }
+        volumeHoldCard = sliderCard("Volume key: hold time to unlock", 0, 7, volumeHoldSeconds - 3, { "${it + 3} s" }) { volumeHoldSeconds = it + 3 }
+        root.addView(tapsCard)
+        root.addView(sealHoldCard)
+        root.addView(sizeCard)
+        root.addView(opCard)
+        root.addView(volumeHoldCard)
+        root.addView(sliderCard("Home seal: hold time to unlock", 0, 4, homeHoldSeconds - 1, { "${it + 1} s" }) { homeHoldSeconds = it + 1 })
 
         val note = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; background = card(fill = pal().sunken, border = pal().borderQuiet, radiusDp = 16); padAll(16, 14, 16, 14)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
         }
         note.addView(TextView(this).apply {
-            text = "Counted taps must all land inside three seconds. After that the count wipes itself clean, so loose taps in a pocket never add up."
+            text = "Counted taps must all land inside three seconds. After that the count wipes itself clean, so loose taps in a pocket never add up. With press and hold, the rim around the seal fills while you hold; let go early and it empties."
             tSecondary()
         })
         root.addView(note)
@@ -75,9 +93,13 @@ class UnlockActivity : Activity() {
     }
 
     private fun refreshVisibility() {
-        val m = unlockMethod
-        sealCards.forEach { it.visibility = if (m == "VOLUME") View.GONE else View.VISIBLE }
-        volumeCards.forEach { it.visibility = if (m == "SEAL") View.GONE else View.VISIBLE }
+        val sealOn = unlockMethod != "VOLUME"
+        gestureCard.visibility = if (sealOn) View.VISIBLE else View.GONE
+        tapsCard.visibility = if (sealOn && sealGesture == "TAPS") View.VISIBLE else View.GONE
+        sealHoldCard.visibility = if (sealOn && sealGesture == "HOLD") View.VISIBLE else View.GONE
+        sizeCard.visibility = if (sealOn) View.VISIBLE else View.GONE
+        opCard.visibility = if (sealOn) View.VISIBLE else View.GONE
+        volumeHoldCard.visibility = if (unlockMethod == "SEAL") View.GONE else View.VISIBLE
     }
 }
 

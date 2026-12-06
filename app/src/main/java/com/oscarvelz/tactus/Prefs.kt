@@ -65,6 +65,21 @@ var Context.unlockTaps: Int
     get() = sp().getInt("unlock_taps", 2)
     set(v) { sp().edit().putInt("unlock_taps", v).apply() }
 
+/** How the centre seal opens the lock: TAPS (counted taps) or HOLD (press and hold). */
+var Context.sealGesture: String
+    get() = sp().getString("seal_gesture", "TAPS") ?: "TAPS"
+    set(v) { sp().edit().putString("seal_gesture", v).apply() }
+
+/** Seconds the centre seal must be held when its gesture is HOLD. */
+var Context.sealHoldSeconds: Int
+    get() = sp().getInt("seal_hold_seconds", 2).coerceIn(1, 5)
+    set(v) { sp().edit().putInt("seal_hold_seconds", v).apply() }
+
+/** Seconds the home seal must be held to unlock from inside the app. */
+var Context.homeHoldSeconds: Int
+    get() = sp().getInt("home_hold_seconds", 1).coerceIn(1, 5)
+    set(v) { sp().edit().putInt("home_hold_seconds", v).apply() }
+
 var Context.volumeHoldSeconds: Int
     get() = sp().getInt("volume_hold_seconds", 5)
     set(v) { sp().edit().putInt("volume_hold_seconds", v).apply() }

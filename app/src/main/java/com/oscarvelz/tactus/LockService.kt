@@ -25,26 +25,38 @@ import androidx.core.content.ContextCompat
 /**
  * The lock itself: a foreground service holding overlay windows that eat every touch.
  * The screen underneath keeps playing and stays on; touches do nothing.
- * The way back in is the Seal at the centre of the screen: a touch anywhere calls it up,
- * and tapping the Seal the set number of times unlocks. There is no floating bubble.
+ * The ways back in: the Seal at the centre of the screen (a touch anywhere calls
+ * it up, tapping it the set number of times unlocks), the volume hold, and the
+ * fixed bubble in the bottom-left corner, which is also the way to lock without
+ * opening the app: one tap when open, the counted taps when locked.
  */
 class LockService : Service() {
 
     companion object {
         const val ACTION_UNLOCK_VOLUME = "com.oscarvelz.tactus.UNLOCK_VOLUME"
         const val ACTION_UNLOCK_NOTIFICATION = "com.oscarvelz.tactus.UNLOCK_NOTIFICATION"
+        const val ACTION_LOCK = "com.oscarvelz.tactus.LOCK"
+        const val ACTION_STANDBY = "com.oscarvelz.tactus.STANDBY"
         private const val CHANNEL = "tactus_lock"
         @Volatile var isRunning = false
 
         fun start(ctx: Context) {
-            ContextCompat.startForegroundService(ctx, Intent(ctx, LockService::class.java))
+            ContextCompat.startForegroundService(ctx, Intent(ctx, LockService::class.java).setAction(ACTION_LOCK))
+        }
+
+        /** Keep the service alive showing only the corner bubble, so the lock
+         *  is one tap away without ever opening the app. */
+        fun standby(ctx: Context) {
+            try {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, LockService::class.java).setAction(ACTION_STANDBY))
+            } catch (_: Exception) { /* background start refused on this phone */ }
         }
 
         fun unlock(ctx: Context) {
             ctx.lockActive = false
-            LockHolderActivity.release()
             Persistence.disarmWatchdog(ctx)
-            ctx.stopService(Intent(ctx, LockService::class.java))
+            if (ctx.bubbleEnabled) standby(ctx) // the bubble stays; only the lock leaves
+            else ctx.stopService(Intent(ctx, LockService::class.java))
         }
     }
 
@@ -53,6 +65,10 @@ class LockService : Service() {
     private val blockers = mutableListOf<View>()
     private val waves = mutableListOf<RippleView>()
     private var centerSeal: SealView? = null
+    private var bubble: SealView? = null
+    private var bubbleSizePx = 0
+    private var bubbleTapCount = 0
+    private var bubbleWindowEndAt = 0L
     private var intentionalStop = false
     private var tapCount = 0
     /** The counting window: every counted tap must land before this instant, or the count wipes.
@@ -67,33 +83,121 @@ class LockService : Service() {
             return START_NOT_STICKY
         }
         if (!Settings.canDrawOverlays(this)) {
-            // Without the overlay permission there is no lock. Fail honestly, not silently.
+            // Without the overlay permission there is no lock and no bubble. Fail honestly.
             lockActive = false
             stopSelf()
             return START_NOT_STICKY
         }
+        wm = getSystemService(WindowManager::class.java)
+        when (intent?.action) {
+            ACTION_STANDBY -> {
+                if (!lockActive && !bubbleEnabled) { stopSelf(); return START_NOT_STICKY }
+                startForegroundWithNotification()
+                if (!lockActive) {
+                    teardownLockWindows()
+                    showBubble()
+                }
+                return START_STICKY
+            }
+            ACTION_LOCK -> engageLock()
+            else -> {
+                // A restart with no action named: rebuild whatever state the disk says.
+                if (lockActive) engageLock()
+                else if (bubbleEnabled) {
+                    startForegroundWithNotification()
+                    showBubble()
+                } else {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    /** The lock itself: state on disk, notification up, windows built, bubble on top. */
+    private fun engageLock() {
         lockActive = true
         startForegroundWithNotification()
         if (!isRunning) {
             buildOverlays()
             isRunning = true
         }
-        raiseHolder()
+        showBubble()
         Persistence.armWatchdog(this)
-        return START_STICKY
     }
 
-    /** Bring the invisible holder activity to the front so it can pin the device
-     *  with Lock Task Mode. The overlay permission exempts us from the background
-     *  activity-launch limits; if a phone still refuses, the overlay lock stands alone. */
-    private fun raiseHolder() {
-        if (LockHolderActivity.instance != null) return
+    /** The bubble: a small Seal fixed in the bottom-left corner, always in the
+     *  same place, so the hand finds it without looking. Open ring: tap to lock.
+     *  Closed ring: the counted taps unlock, under the same three-second rule
+     *  as the centre seal, and its segments fill as the count lands. */
+    private fun showBubble() {
+        if (!bubbleEnabled) { removeBubble(); return }
+        val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
+        val existing = bubble
+        if (existing != null && bubbleSizePx != sizePx) removeBubble() // size changed: rebuild it
+        val current = bubble
+        if (current != null) {
+            current.locked = lockActive
+            current.tapSegments = unlockTaps
+            current.tapFilled = 0
+            current.invalidate()
+            return
+        }
+        val margin = (16 * resources.displayMetrics.density).toInt()
+        val b = SealView(this).apply {
+            glassDisc = true
+            locked = lockActive
+            tapSegments = unlockTaps
+            tapFilled = 0
+            setOnClickListener { onBubbleTapped() }
+        }
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (lockActive && keepScreenOn) flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val params = WindowManager.LayoutParams(
+            sizePx, sizePx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            flags, PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            x = margin; y = margin
+        }
         try {
-            startActivity(
-                Intent(this, LockHolderActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            )
-        } catch (_: Exception) { /* overlay-only lock on this phone */ }
+            wm.addView(b, params)
+            bubble = b
+            bubbleSizePx = sizePx
+        } catch (_: Exception) { bubble = null }
+    }
+
+    private fun removeBubble() {
+        bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubble = null
+        bubbleSizePx = 0
+        bubbleTapCount = 0
+        bubbleWindowEndAt = 0L
+    }
+
+    private fun onBubbleTapped() {
+        if (!lockActive) {
+            engageLock()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now > bubbleWindowEndAt) {
+            bubbleTapCount = 0
+            bubbleWindowEndAt = now + 3000
+        }
+        bubbleTapCount++
+        bubble?.let { it.tapSegments = unlockTaps; it.tapFilled = bubbleTapCount; it.invalidate() }
+        handler.postDelayed({
+            if (bubbleWindowEndAt == now + 3000) {
+                bubbleTapCount = 0
+                bubbleWindowEndAt = 0L
+                bubble?.let { b -> b.tapFilled = 0; b.invalidate() }
+            }
+        }, 3000)
+        if (bubbleTapCount >= unlockTaps) doUnlock()
     }
 
     private fun startForegroundWithNotification() {
@@ -271,7 +375,8 @@ class LockService : Service() {
         unlock(this)
     }
 
-    private fun teardown() {
+    /** Remove only the lock's windows; the bubble (and the service) may live on. */
+    private fun teardownLockWindows() {
         blockers.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
         blockers.clear()
         waves.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -279,7 +384,14 @@ class LockService : Service() {
         centerSeal?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         centerSeal = null
         handler.removeCallbacksAndMessages(null)
+        tapCount = 0
+        windowEndAt = 0L
         isRunning = false
+    }
+
+    private fun teardown() {
+        teardownLockWindows()
+        removeBubble()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

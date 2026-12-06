@@ -31,11 +31,6 @@
 
         <activity android:name=".SurvivalActivity" android:exported="false" />
         <activity android:name=".CustomAreaActivity" android:exported="false" />
-        <activity
-            android:name=".LockHolderActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".UnlockActivity" android:exported="false" />
         <activity android:name=".ScreenActivity" android:exported="false" />
         <activity android:name=".AppearanceActivity" android:exported="false" />

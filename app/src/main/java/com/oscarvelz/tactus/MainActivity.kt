@@ -45,6 +45,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep the corner bubble alive whenever the app is opened, so locking
+        // never requires opening the app again.
+        if (bubbleEnabled && !lockActive && Settings.canDrawOverlays(this)) LockService.standby(this)
         val p = pal()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -249,12 +252,6 @@ class MainActivity : Activity() {
             return
         }
         LockService.start(this)
-        // Raise the holder from here too, while we are plainly in the foreground:
-        // it pins the device with Lock Task Mode, the deep half of the lock.
-        try {
-            startActivity(Intent(this, LockHolderActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        } catch (_: Exception) { /* the service raises it instead */ }
         refreshState()
         finish()
     }

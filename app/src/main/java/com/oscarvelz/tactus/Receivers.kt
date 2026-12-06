@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (ctx.lockActive) LockService.start(ctx)
+        else if (ctx.bubbleEnabled) LockService.standby(ctx)
     }
 }
 

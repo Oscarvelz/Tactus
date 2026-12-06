@@ -77,22 +77,9 @@ class SurvivalActivity : Activity() {
         root.addView(permCard)
         permRefresh = { refreshPerms() }
 
-        // The deep lock: system pinning (Lock Task Mode), the example app's mechanism.
-        val pinCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
-        }
-        pinCard.addView(TextView(this).apply { text = "System pinning"; tBody() })
-        pinCard.addView(TextView(this).apply {
-            text = "When the lock starts, Tactus also asks Android to pin the device. While pinned, the system itself refuses the notification panel, Home and Recents: the panel cannot open at all, instead of being chased shut. Some phones keep pinning behind a setting (on Samsung: Pin app, under Other security settings). If pinning is off there, the touch lock still works, but the panel guard is the only thing watching the shade."
-            tSecondary(); setPadding(0, dp(6), 0, 0)
-        })
-        pinCard.addView(Button(this).apply {
-            text = "Open security settings"
-            tDoor()
-            setOnClickListener { startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-        root.addView(pinCard)
+        // Why there is no system pinning here: pinning forces this app to the
+        // front, so whatever was playing disappears behind a black screen.
+        // The lock stays a transparent layer over the living screen instead.
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val statusCard = LinearLayout(this).apply {

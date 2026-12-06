@@ -44,6 +44,15 @@ class UnlockActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(methodCard)
 
+        root.addView(switchCard("Corner bubble, fixed at the bottom left", bubbleEnabled) {
+            bubbleEnabled = it
+            LockService.standby(this@UnlockActivity)
+        })
+        root.addView(sliderCard("Bubble size", 44, 80, bubbleSizeDp, { "$it dp" }) {
+            bubbleSizeDp = it
+            LockService.standby(this@UnlockActivity)
+        })
+
         val tapsCard = sliderCard("Center seal: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
         val sizeCard = sliderCard("Center seal size", 56, 140, sealSizeDp, { "$it dp" }) { sealSizeDp = it }
         val opCard = sliderCard("Center seal transparency", 20, 100, sealOpacityPct, { "$it%" }) { sealOpacityPct = it }

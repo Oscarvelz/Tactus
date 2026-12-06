@@ -34,6 +34,17 @@ var Context.panelGuard: Boolean
     get() = sp().getBoolean("panel_guard", true)
     set(v) { sp().edit().putBoolean("panel_guard", v).apply() }
 
+/** The fixed bubble in the bottom-left corner: the door that is always there,
+ *  tap to lock when open, counted taps to unlock when locked. */
+var Context.bubbleEnabled: Boolean
+    get() = sp().getBoolean("bubble_enabled", true)
+    set(v) { sp().edit().putBoolean("bubble_enabled", v).apply() }
+
+/** Size of the corner bubble, dp. */
+var Context.bubbleSizeDp: Int
+    get() = sp().getInt("bubble_size_dp", 56)
+    set(v) { sp().edit().putInt("bubble_size_dp", v).apply() }
+
 /** Size of the centre seal on the locked screen, dp. */
 var Context.sealSizeDp: Int
     get() = sp().getInt("seal_size_dp", 76)

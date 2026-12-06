@@ -47,6 +47,18 @@ var Context.bubbleUnlock: Boolean
     get() = sp().getBoolean("bubble_unlock", true)
     set(v) { sp().edit().putBoolean("bubble_unlock", v).apply() }
 
+/** The bubble's standing opacity, percent: the amount its owner set rules
+ *  at rest, at work, always (the law Logos settled in its own 1.4.224). */
+var Context.bubbleOpacityPct: Int
+    get() = sp().getInt("bubble_opacity_pct", 100).coerceIn(20, 100)
+    set(v) { sp().edit().putInt("bubble_opacity_pct", v).apply() }
+
+/** How much of the bubble shows while it hides at its edge, percent of
+ *  the jewel (Logos's dock measure, default 50, the half). */
+var Context.bubblePeekPct: Int
+    get() = sp().getInt("bubble_peek_pct", 50).coerceIn(10, 100)
+    set(v) { sp().edit().putInt("bubble_peek_pct", v).apply() }
+
 /** Size of the corner bubble, dp. */
 var Context.bubbleSizeDp: Int
     get() = sp().getInt("bubble_size_dp", 44).coerceIn(32, 72)

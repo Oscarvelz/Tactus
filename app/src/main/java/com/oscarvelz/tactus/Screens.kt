@@ -70,6 +70,14 @@ class UnlockActivity : Activity() {
             bubbleSizeDp = it
             LockService.standby(this@UnlockActivity)
         })
+        root.addView(sliderCard("Bubble transparency", 20, 100, bubbleOpacityPct, { "$it%" }) {
+            bubbleOpacityPct = it
+            LockService.standby(this@UnlockActivity)
+        })
+        root.addView(sliderCard("Bubble showing while hidden", 10, 100, bubblePeekPct, { "$it%" }) {
+            bubblePeekPct = it
+            LockService.standby(this@UnlockActivity)
+        })
 
         tapsCard = sliderCard("Center seal: taps to unlock", 0, 4, unlockTaps - 1, { "${it + 1}" }) { unlockTaps = it + 1 }
         sealHoldCard = sliderCard("Center seal: hold time to unlock", 0, 4, sealHoldSeconds - 1, { "${it + 1} s" }) { sealHoldSeconds = it + 1 }

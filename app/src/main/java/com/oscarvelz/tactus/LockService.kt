@@ -239,11 +239,12 @@ class LockService : Service() {
     }
 
     /** Where the bubble rests: its seat, shifted outward past its own edge
-     *  while docked, with half the jewel left showing (Logos 1.4.267's measure). */
+     *  while docked, leaving the owner's chosen percent of the jewel
+     *  showing (Logos's dock formula, its look measure). */
     private fun bubbleRestPosition(): Pair<Int, Int> {
         val (x, y) = seatPosition(bubbleSeat)
         if (!bubbleDocked) return Pair(x, y)
-        val over = bubbleSizePx / 2 + dp(4)
+        val over = bubbleSizePx * (100 - bubblePeekPct) / 100 + dp(4)
         return if (bubbleSeat % 2 == 1) Pair(x + over, y) else Pair(x - over, y)
     }
 
@@ -434,6 +435,7 @@ class LockService : Service() {
         if (bubble != null && (bubbleSizePx != sizePx || bubbleType != preferredType() || bubbleIsDoor)) removeBubble()
         if (bubble != null) {
             bubbleDocked = false
+            bubble?.alpha = bubbleOpacityPct / 100f
             placeBubble(false)
             armDockTimer()
             return
@@ -441,6 +443,7 @@ class LockService : Service() {
         val b = SealView(hostCtx()).apply {
             glassDisc = true
             locked = false
+            alpha = bubbleOpacityPct / 100f
             setOnTouchListener { _, ev -> onBubbleTouched(ev) }
         }
         val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -517,6 +520,7 @@ class LockService : Service() {
         val b = SealView(hostCtx()).apply {
             glassDisc = true
             locked = true
+            alpha = bubbleOpacityPct / 100f
             tapSegments = if (sealGesture == "HOLD") 0 else unlockTaps
             tapFilled = 0
             if (sealGesture == "HOLD") {

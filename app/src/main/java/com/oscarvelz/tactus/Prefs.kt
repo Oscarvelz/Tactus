@@ -41,10 +41,13 @@ var Context.bubbleEnabled: Boolean
     set(v) { sp().edit().putBoolean("bubble_enabled", v).apply() }
 
 /** While locked, the bubble stays at its seat as a second door back, opening
- *  with the same gesture the owner chose for the centre seal. Off means the
- *  lock is total: the centre seal (or the volume key) is the only way back. */
+ *  with the same gesture the owner chose for the centre seal. OFF by default
+ *  (Oscar's ruling, 2026-12-06: while the screen is locked the bubble is not
+ *  seen at all; the one centre button is enough). Whoever wants the bubble
+ *  door turns it on himself: the choice is the user's, the default is the
+ *  total lock. */
 var Context.bubbleUnlock: Boolean
-    get() = sp().getBoolean("bubble_unlock", true)
+    get() = sp().getBoolean("bubble_unlock", false)
     set(v) { sp().edit().putBoolean("bubble_unlock", v).apply() }
 
 /** The bubble's standing opacity, percent: the amount its owner set rules

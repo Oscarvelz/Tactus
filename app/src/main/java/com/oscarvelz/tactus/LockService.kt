@@ -61,12 +61,17 @@ class LockService : Service() {
     }
 
     private lateinit var wm: WindowManager
+    /** Which WindowManager actually holds each window on screen: windows in the
+     *  accessibility layer belong to the accessibility service's manager, and a
+     *  window can only be removed by the manager that added it. */
+    private val windowHosts = mutableMapOf<View, WindowManager>()
     private val handler = Handler(Looper.getMainLooper())
     private val blockers = mutableListOf<View>()
     private val waves = mutableListOf<RippleView>()
     private var centerSeal: SealView? = null
     private var bubble: SealView? = null
     private var bubbleSizePx = 0
+    private var bubbleType = 0
     private var bubbleTapCount = 0
     private var bubbleWindowEndAt = 0L
     private var intentionalStop = false
@@ -115,16 +120,62 @@ class LockService : Service() {
         return START_STICKY
     }
 
-    /** The lock itself: state on disk, notification up, windows built, bubble on top. */
+    /** The lock itself: state on disk, notification up, windows built, bubble on top.
+     *  Rebuilding on every engage is deliberate: it re-hosts the windows on the
+     *  best layer available right now (the accessibility layer when that
+     *  service is alive, the app layer otherwise). */
     private fun engageLock() {
         lockActive = true
         startForegroundWithNotification()
-        if (!isRunning) {
-            buildOverlays()
-            isRunning = true
-        }
+        if (isRunning) teardownLockWindows()
+        buildOverlays()
+        isRunning = true
         showBubble()
         Persistence.armWatchdog(this)
+    }
+
+    /** The context that hosts the lock's windows: the accessibility service
+     *  while it lives, this service otherwise. Windows created from the
+     *  accessibility service may use TYPE_ACCESSIBILITY_OVERLAY (2032), the
+     *  layer above the notification shade, so the shade cannot come over the
+     *  lock at all. That is the example app's mechanism, taken from its code:
+     *  its window factory picks 2032 when its accessibility service hosts the
+     *  window, 2038 when not, and retries as 2038 if the 2032 add fails. */
+    private fun hostCtx(): Context = LockAccessibilityService.instance ?: this
+
+    private fun preferredType(): Int =
+        if (LockAccessibilityService.instance != null)
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        else WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+
+    /** Add a window on its host's manager; if the accessibility layer refuses
+     *  it, flip the type to the app overlay and retry, exactly as the
+     *  example app's window holder does. */
+    private fun addWindow(v: View, params: WindowManager.LayoutParams) {
+        val host = LockAccessibilityService.instance
+        val target: WindowManager? =
+            if (params.type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY && host != null)
+                host.getSystemService(WindowManager::class.java)
+            else wm
+        if (target != null) {
+            try {
+                target.addView(v, params)
+                windowHosts[v] = target
+                return
+            } catch (_: Exception) { /* fall through to the app-layer retry */ }
+        }
+        if (params.type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            try {
+                wm.addView(v, params)
+                windowHosts[v] = wm
+            } catch (_: Exception) { /* no layer took it; the lock reports through its other doors */ }
+        }
+    }
+
+    private fun removeWindow(v: View) {
+        val host = windowHosts.remove(v) ?: wm
+        try { host.removeView(v) } catch (_: Exception) {}
     }
 
     /** The bubble: a small Seal fixed in the bottom-left corner, always in the
@@ -135,7 +186,10 @@ class LockService : Service() {
         if (!bubbleEnabled) { removeBubble(); return }
         val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
         val existing = bubble
-        if (existing != null && bubbleSizePx != sizePx) removeBubble() // size changed: rebuild it
+        // Rebuild if the size changed, or if the best layer changed under it:
+        // a bubble left on the app layer would sit under blockers that moved
+        // up to the accessibility layer, visible but unreachable.
+        if (existing != null && (bubbleSizePx != sizePx || bubbleType != preferredType())) removeBubble()
         val current = bubble
         if (current != null) {
             current.locked = lockActive
@@ -145,7 +199,7 @@ class LockService : Service() {
             return
         }
         val margin = (16 * resources.displayMetrics.density).toInt()
-        val b = SealView(this).apply {
+        val b = SealView(hostCtx()).apply {
             glassDisc = true
             locked = lockActive
             tapSegments = unlockTaps
@@ -157,23 +211,25 @@ class LockService : Service() {
         if (lockActive && keepScreenOn) flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         val params = WindowManager.LayoutParams(
             sizePx, sizePx,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            preferredType(),
             flags, PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             x = margin; y = margin
         }
-        try {
-            wm.addView(b, params)
+        addWindow(b, params)
+        if (windowHosts.containsKey(b)) {
             bubble = b
             bubbleSizePx = sizePx
-        } catch (_: Exception) { bubble = null }
+            bubbleType = params.type // the layer it actually landed on, after any fallback
+        } else bubble = null
     }
 
     private fun removeBubble() {
-        bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        bubble?.let { removeWindow(it) }
         bubble = null
         bubbleSizePx = 0
+        bubbleType = 0
         bubbleTapCount = 0
         bubbleWindowEndAt = 0L
     }
@@ -221,7 +277,7 @@ class LockService : Service() {
     }
 
     private fun overlayParams(width: Int, height: Int, x: Int = 0, y: Int = 0): WindowManager.LayoutParams {
-        val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        val type = preferredType()
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -233,7 +289,7 @@ class LockService : Service() {
     }
 
     private fun newBlocker(): View {
-        val v = View(this)
+        val v = View(hostCtx())
         v.setBackgroundColor(Color.TRANSPARENT)
         v.setOnTouchListener { _, ev ->
             if (ev.action == MotionEvent.ACTION_DOWN) onLockedAreaTouched(ev.rawX, ev.rawY)
@@ -272,13 +328,13 @@ class LockService : Service() {
     private fun addBlocker(params: WindowManager.LayoutParams) {
         val v = newBlocker()
         blockers.add(v)
-        wm.addView(v, params)
+        addWindow(v, params)
     }
 
     private fun buildCenterSeal() {
         val sizePx = (sealSizeDp * resources.displayMetrics.density).toInt()
         val metrics = resources.displayMetrics
-        val seal = SealView(this).apply {
+        val seal = SealView(hostCtx()).apply {
             glassDisc = true
             locked = true
             tapSegments = unlockTaps
@@ -288,7 +344,7 @@ class LockService : Service() {
         }
         val params = overlayParams(sizePx, sizePx, (metrics.widthPixels - sizePx) / 2, (metrics.heightPixels - sizePx) / 2)
         centerSeal = seal
-        wm.addView(seal, params)
+        addWindow(seal, params)
     }
 
     private fun onLockedAreaTouched(x: Float, y: Float) {
@@ -300,10 +356,11 @@ class LockService : Service() {
     /** A wave where the finger landed: two rings run outward and fade. It takes no touches. */
     private fun spawnWave(x: Float, y: Float) {
         val sizePx = (170 * resources.displayMetrics.density).toInt()
-        val wave = RippleView(this)
+        val wave = RippleView(hostCtx())
         val params = overlayParams(sizePx, sizePx, (x - sizePx / 2).toInt(), (y - sizePx / 2).toInt())
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        try { wm.addView(wave, params) } catch (_: Exception) { return }
+        addWindow(wave, params)
+        if (!windowHosts.containsKey(wave)) return
         waves.add(wave)
         var step = 0
         handler.post(object : Runnable {
@@ -313,7 +370,7 @@ class LockService : Service() {
                 wave.invalidate()
                 if (step < 14) handler.postDelayed(this, 45)
                 else {
-                    try { wm.removeView(wave) } catch (_: Exception) {}
+                    removeWindow(wave)
                     waves.remove(wave)
                 }
             }
@@ -377,11 +434,11 @@ class LockService : Service() {
 
     /** Remove only the lock's windows; the bubble (and the service) may live on. */
     private fun teardownLockWindows() {
-        blockers.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
+        blockers.forEach { removeWindow(it) }
         blockers.clear()
-        waves.forEach { try { wm.removeView(it) } catch (_: Exception) {} }
+        waves.forEach { removeWindow(it) }
         waves.clear()
-        centerSeal?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        centerSeal?.let { removeWindow(it) }
         centerSeal = null
         handler.removeCallbacksAndMessages(null)
         tapCount = 0

@@ -28,6 +28,14 @@ import android.widget.Toast
  */
 class LockAccessibilityService : AccessibilityService() {
 
+    companion object {
+        /** The live service instance. While it exists, the lock's windows are
+         *  hosted from here so they can live in the accessibility layer (2032),
+         *  above the notification shade: the example app's actual mechanism,
+         *  read from its decompiled window factory. */
+        @Volatile var instance: LockAccessibilityService? = null
+    }
+
     private var volumeDownAt = 0L
     private val handler = Handler(Looper.getMainLooper())
     private var pendingUnlock: Runnable? = null
@@ -37,13 +45,20 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         startPolling()
+        // If a lock is already up on the app layer, rebuild it on this layer.
+        if (lockActive) try { LockService.start(applicationContext) } catch (_: Exception) {}
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         polling = false
         removeStrip()
         super.onDestroy()
+        // Our windows in the accessibility layer die with this service. If the
+        // lock is on, rebuild it on the app layer instead of letting it vanish.
+        if (lockActive) try { LockService.start(applicationContext) } catch (_: Exception) {}
     }
 
     private fun startPolling() {

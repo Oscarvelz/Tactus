@@ -166,7 +166,12 @@ class LockService : Service() {
         if (isRunning) teardownLockWindows()
         buildOverlays()
         isRunning = true
-        removeBubble() // a full lock leaves no door open, not even ours: the centre seal is the way back
+        // The bubble, when its owner allows it, stays at its seat as a second
+        // door back, opening with the same gesture he chose for the centre
+        // seal: it is the door he will actually use, since coming back to the
+        // app is a trip he should never have to make. With the choice off,
+        // the lock is total and the centre seal is the way back.
+        if (bubbleEnabled && bubbleUnlock) showLockedBubble() else removeBubble()
         Persistence.armWatchdog(this)
     }
 
@@ -424,8 +429,9 @@ class LockService : Service() {
         if (bubbleDismissed) return // the Close gate took it; only a summon or a new lock cycle brings it back
         if (!bubbleEnabled || lockActive) { removeBubble(); return }
         val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
-        // Rebuild if the size changed, or if the best layer changed under it.
-        if (bubble != null && (bubbleSizePx != sizePx || bubbleType != preferredType())) removeBubble()
+        // Rebuild if the size changed, if the best layer changed under it,
+        // or if the bubble on screen is the locked door (wrong face, wrong hand).
+        if (bubble != null && (bubbleSizePx != sizePx || bubbleType != preferredType() || bubbleIsDoor)) removeBubble()
         if (bubble != null) {
             bubbleDocked = false
             placeBubble(false)
@@ -454,6 +460,7 @@ class LockService : Service() {
             bubbleType = params.type // the layer it actually landed on, after any fallback
             bubbleParams = params
             bubbleDocked = false
+            bubbleIsDoor = false
             armDockTimer()
         } else { bubble = null; bubbleSizePx = 0 }
     }
@@ -490,9 +497,112 @@ class LockService : Service() {
         anim.start()
     }
 
+    /** True while the bubble on screen is the locked door, not the standby jewel. */
+    private var bubbleIsDoor = false
+    private var bubbleTapCount = 0
+    private var bubbleWindowEndAt = 0L
+    private var bubbleResetRun: Runnable? = null
+    private var bubbleHolding = false
+    private var bubbleHoldStart = 0L
+
+    /** The locked door: while the lock holds, the bubble rests at its seat,
+     *  undocked and undraggable, findable at a glance, and opens with the
+     *  very gesture its owner chose for the centre seal: the counted taps
+     *  with their strict three-second window, or the press and hold whose
+     *  rim fills. It never docks and never wanders while it stands guard. */
+    private fun showLockedBubble() {
+        removeBubble()
+        if (!bubbleEnabled || !bubbleUnlock) return
+        val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
+        val b = SealView(hostCtx()).apply {
+            glassDisc = true
+            locked = true
+            tapSegments = if (sealGesture == "HOLD") 0 else unlockTaps
+            tapFilled = 0
+            if (sealGesture == "HOLD") {
+                setOnTouchListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { startBubbleHold(); true }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { cancelBubbleHold(); true }
+                        else -> true
+                    }
+                }
+            } else setOnClickListener { onBubbleUnlockTap() }
+        }
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        val params = WindowManager.LayoutParams(
+            sizePx, sizePx,
+            preferredType(),
+            flags, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        bubbleSizePx = sizePx
+        val (sx, sy) = seatPosition(bubbleSeat)
+        params.x = sx; params.y = sy
+        addWindow(b, params)
+        if (windowHosts.containsKey(b)) {
+            bubble = b
+            bubbleType = params.type
+            bubbleParams = params
+            bubbleDocked = false
+            bubbleIsDoor = true
+        } else { bubble = null; bubbleSizePx = 0 }
+    }
+
+    /** A counted tap on the locked door: the same law as the centre seal.
+     *  The first tap opens a three-second window that never extends; when
+     *  it closes, the count wipes itself clean. */
+    private fun onBubbleUnlockTap() {
+        val now = System.currentTimeMillis()
+        if (now > bubbleWindowEndAt) {
+            bubbleTapCount = 0
+            bubbleWindowEndAt = now + 3000
+        }
+        bubbleTapCount++
+        bubble?.let { it.tapSegments = unlockTaps; it.tapFilled = bubbleTapCount; it.invalidate() }
+        bubbleResetRun?.let { handler.removeCallbacks(it) }
+        bubbleResetRun = Runnable {
+            bubbleTapCount = 0
+            bubbleWindowEndAt = 0L
+            bubble?.let { it.tapFilled = 0; it.invalidate() }
+        }
+        handler.postDelayed(bubbleResetRun!!, (bubbleWindowEndAt - now).coerceAtLeast(0))
+        if (bubbleTapCount >= unlockTaps) doUnlock()
+    }
+
+    /** Press and hold the locked door: the rim fills over the chosen
+     *  seconds; a full rim opens the lock. Let go early and it empties. */
+    private fun startBubbleHold() {
+        if (bubble == null) return
+        bubbleHolding = true
+        bubbleHoldStart = System.currentTimeMillis()
+        handler.post(object : Runnable {
+            override fun run() {
+                if (!bubbleHolding) return
+                val b = bubble ?: return
+                val f = (System.currentTimeMillis() - bubbleHoldStart) / (sealHoldSeconds * 1000f)
+                b.ringProgress = f.coerceAtMost(1f)
+                b.invalidate()
+                if (f >= 1f) {
+                    bubbleHolding = false
+                    b.ringProgress = 0f
+                    doUnlock()
+                } else handler.postDelayed(this, 16)
+            }
+        })
+    }
+
+    private fun cancelBubbleHold() {
+        if (!bubbleHolding) return
+        bubbleHolding = false
+        bubble?.let { it.ringProgress = 0f; it.invalidate() }
+    }
+
     private fun removeBubble() {
         handler.removeCallbacks(dockRun)
         longRun?.let { handler.removeCallbacks(it) }
+        bubbleResetRun?.let { handler.removeCallbacks(it) }
         bubbleAnimator?.cancel()
         hideGates()
         bubble?.let { removeWindow(it) }
@@ -503,6 +613,10 @@ class LockService : Service() {
         bubbleDocked = false
         bubbleMoved = false
         bubbleLongHit = false
+        bubbleIsDoor = false
+        bubbleTapCount = 0
+        bubbleWindowEndAt = 0L
+        bubbleHolding = false
     }
 
     /** The bubble's hand, Logos's attachDrag ported: a tap locks (a tap on

@@ -63,6 +63,9 @@ class UnlockActivity : Activity() {
             bubbleEnabled = it
             LockService.standby(this@UnlockActivity)
         })
+        root.addView(switchCard("Bubble can unlock while locked", bubbleUnlock) {
+            bubbleUnlock = it
+        })
         root.addView(sliderCard("Bubble size", 36, 64, bubbleSizeDp, { "$it dp" }) {
             bubbleSizeDp = it
             LockService.standby(this@UnlockActivity)
@@ -85,7 +88,7 @@ class UnlockActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
         }
         note.addView(TextView(this).apply {
-            text = "Counted taps must all land inside three seconds. After that the count wipes itself clean, so loose taps in a pocket never add up. With press and hold, the rim around the seal fills while you hold; let go early and it empties."
+            text = "Counted taps must all land inside three seconds. After that the count wipes itself clean, so loose taps in a pocket never add up. With press and hold, the rim around the seal fills while you hold; let go early and it empties. The floating bubble, when you allow it, opens with the same gesture you chose here."
             tSecondary()
         })
         root.addView(note)

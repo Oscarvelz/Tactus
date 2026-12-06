@@ -40,6 +40,13 @@ var Context.bubbleEnabled: Boolean
     get() = sp().getBoolean("bubble_enabled", true)
     set(v) { sp().edit().putBoolean("bubble_enabled", v).apply() }
 
+/** While locked, the bubble stays at its seat as a second door back, opening
+ *  with the same gesture the owner chose for the centre seal. Off means the
+ *  lock is total: the centre seal (or the volume key) is the only way back. */
+var Context.bubbleUnlock: Boolean
+    get() = sp().getBoolean("bubble_unlock", true)
+    set(v) { sp().edit().putBoolean("bubble_unlock", v).apply() }
+
 /** Size of the corner bubble, dp. */
 var Context.bubbleSizeDp: Int
     get() = sp().getInt("bubble_size_dp", 44).coerceIn(32, 72)

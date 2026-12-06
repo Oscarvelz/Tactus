@@ -10,137 +10,159 @@ import android.view.View
 import kotlin.math.min
 
 /**
- * The Tactus Seal: a fingerprint medallion, drawn, never an emoji and never a padlock clip-art.
- * Fine ridges flow around a dark keyhole heart, their arcs broken at different points so the
- * mark reads as a fingerprint and not as a target. The outer ring carries the state:
- * open at the top when ready, closed when locked. Used large on the home screen,
- * and at the centre of the locked screen as the unlock door itself.
+ * The Tactus Seal: since 1.9.0, the navy glass shield Oscar chose from the
+ * mockups (round 1, number 3): a deep navy glass disc with a chrome rim, a
+ * pale silver-blue shield outline and a solid keyhole at its heart. Drawn,
+ * never an image, so it stays crisp at every size from the 36 dp header
+ * medallion to the centre unlock door. The shield's line carries the state:
+ * bright and solid when locked, breathing softly when ready. The mark keeps
+ * its navy glass in both themes, exactly as the chosen mockup shows it.
  */
 class SealView(ctx: Context) : View(ctx) {
 
     var locked: Boolean = false
-    /** 0..1, an accent arc that sweeps the ring (hold-to-unlock, tap progress). */
+    /** 0..1, a silver arc that sweeps the rim (hold-to-unlock, tap progress). */
     var ringProgress: Float = 0f
-    /** Tap segments around the ring: total and filled. */
+    /** Tap segments around the rim: total and filled. */
     var tapSegments: Int = 0
     var tapFilled: Int = 0
-    /** -1 off; 0..1 an outward ripple that stops at the ring. */
+    /** -1 off; 0..1 an outward ripple that stops at the rim. */
     var ripple: Float = -1f
     /** 0..1 slow breathing phase for the ready state. */
     var breathe: Float = 0f
-    /** 0..1 slow ambient animation: the ridge field drifts a few degrees and back, the halo pulses. */
+    /** 0..1 slow ambient animation: the shield's glow pulses. */
     var animPhase: Float = 0f
-    /** Floating medallion form: smoked glass disc. Home form: mounted on the plinth card. */
+    /** Kept for the call sites that name the floating form; the seal is a
+     *  glass medallion in every place now. */
     var glassDisc: Boolean = false
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    // Ridge shapes: (radius fraction, start angle, sweep, stroke dp) — fixed, so the mark is always the same mark.
-    private val ridges = listOf(
-        Ridge(0.30f, -35f, 295f, 2.6f), Ridge(0.40f, 20f, 270f, 2.4f), Ridge(0.50f, -60f, 305f, 2.3f),
-        Ridge(0.60f, 35f, 255f, 2.1f), Ridge(0.69f, -20f, 290f, 2.0f), Ridge(0.78f, 60f, 240f, 1.9f),
-        Ridge(0.86f, -45f, 295f, 1.8f)
-    )
-    private data class Ridge(val frac: Float, val start: Float, val sweep: Float, val strokeDp: Float)
+    // The chosen mockup's own colours: navy glass, chrome, silver-blue line.
+    private val navyDeep = 0xFF0A142E.toInt()
+    private val navyMid = 0xFF16264A.toInt()
+    private val navyLight = 0xFF2A3D6B.toInt()
+    private val silver = 0xFFD7E1F2.toInt()
+    private val silverDim = 0xFF8FA5CC.toInt()
+    private val line = 0xFFA9C0FA.toInt()
+    private val segOff = 0xFF3D5480.toInt()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val pal = context.pal()
         val w = width.toFloat(); val h = height.toFloat()
         val cx = w / 2f; val cy = h / 2f
         val r = min(w, h) / 2f
-        val density = resources.displayMetrics.density
-        // The ridge field sits a breath above centre, the way a real whorl does.
-        val ry = cy - r * 0.03f
-
-        if (glassDisc) {
-            // Smoked glass: lighter at the heart, deep at the edge, one hairline of light at the rim.
-            p.style = Paint.Style.FILL
-            p.shader = RadialGradient(
-                cx, cy, r,
-                intArrayOf(pal.raised, pal.bgDeep),
-                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(cx, cy, r - density * 0.5f, p)
-            p.shader = null
-        }
-
-        // Soft halo behind the ring, pulsing with the ambient animation.
         val pulse = kotlin.math.sin(animPhase * 2 * Math.PI).toFloat()
+
+        // The glass disc: lighter toward the top-left, deep at the edge.
+        p.style = Paint.Style.FILL
+        p.shader = RadialGradient(
+            cx - r * 0.35f, cy - r * 0.4f, r * 1.55f,
+            intArrayOf(navyLight, navyMid, navyDeep),
+            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, r - r * 0.01f, p)
+        p.shader = null
+
+        // The glass sheen: one soft highlight pooled at the top, clipped to the disc.
+        val clip = android.graphics.Path()
+        clip.addCircle(cx, cy, r - r * 0.01f, android.graphics.Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clip)
+        p.color = 0xFFFFFF
+        p.alpha = 16
+        val sheen = RectF(cx - r * 0.95f, cy - r * 1.25f, cx + r * 0.55f, cy - r * 0.25f)
+        canvas.drawOval(sheen, p)
+        p.alpha = 255
+        canvas.restore()
+
+        // The chrome rim: a lit ring with a brighter arc across the top, and a
+        // hairline of light just inside it.
         p.style = Paint.Style.STROKE
         p.strokeCap = Paint.Cap.ROUND
-        p.color = pal.accent
-        p.alpha = (26 + pulse * 12).toInt().coerceIn(4, 60)
-        p.strokeWidth = density * 6f
-        canvas.drawCircle(cx, cy, r * 0.94f, p)
+        p.color = silverDim
+        p.strokeWidth = r * 0.055f
+        canvas.drawCircle(cx, cy, r * 0.955f, p)
+        p.color = silver
+        val rimRect = RectF(cx - r * 0.955f, cy - r * 0.955f, cx + r * 0.955f, cy + r * 0.955f)
+        canvas.drawArc(rimRect, -150f, 120f, false, p)
+        p.color = line
+        p.alpha = 110
+        p.strokeWidth = r * 0.014f
+        canvas.drawCircle(cx, cy, r * 0.885f, p)
         p.alpha = 255
 
-        // Outer ring: open at the top when ready, closed when locked.
-        p.strokeWidth = density * 1.7f
-        p.color = if (locked) pal.accent else pal.accentBright
-        if (!locked) p.alpha = (170 + (breathe * 60)).toInt().coerceIn(0, 255)
-        val ringRect = RectF(cx - r * 0.94f, cy - r * 0.94f, cx + r * 0.94f, cy + r * 0.94f)
-        if (locked) canvas.drawCircle(cx, cy, r * 0.94f, p)
-        else canvas.drawArc(ringRect, -90f + 28f, 360f - 56f, false, p)
-        p.alpha = 255
-
-        // Tap segments: small arcs between the ridges and the ring.
+        // Tap segments ride just inside the rim.
         if (tapSegments > 1) {
-            val segRect = RectF(cx - r * 0.815f, cy - r * 0.815f, cx + r * 0.815f, cy + r * 0.815f)
+            val segRect = RectF(cx - r * 0.83f, cy - r * 0.83f, cx + r * 0.83f, cy + r * 0.83f)
             val step = 360f / tapSegments
+            p.strokeWidth = r * 0.05f
             for (i in 0 until tapSegments) {
-                p.color = if (i < tapFilled) pal.accent else pal.borderQuiet
-                p.strokeWidth = density * 2.6f
+                p.color = if (i < tapFilled) silver else segOff
                 canvas.drawArc(segRect, -90f + i * step + 4f, step - 8f, false, p)
             }
         }
 
-        // Ripple: grows from the heart and stops at the ring.
+        // Ripple: grows from the heart and stops at the rim.
         if (ripple >= 0f) {
-            p.color = pal.accent
-            p.strokeWidth = density * 1.4f
+            p.color = line
+            p.strokeWidth = r * 0.03f
             p.alpha = ((1f - ripple) * 200).toInt().coerceIn(0, 255)
-            canvas.drawCircle(cx, cy, r * (0.2f + ripple * 0.72f), p)
+            canvas.drawCircle(cx, cy, r * (0.2f + ripple * 0.66f), p)
             p.alpha = 255
         }
 
-        // Ridges, drifting a few degrees with the ambient animation when ready.
-        val drift = if (locked) 0f else pulse * 5f
-        for (ridge in ridges) {
-            val rad = r * ridge.frac
-            val rf = RectF(cx - rad, ry - rad, cx + rad, ry + rad)
-            p.color = pal.accentBright
-            p.alpha = if (locked) 110 else 235
-            p.strokeWidth = density * ridge.strokeDp
-            canvas.drawArc(rf, ridge.start + drift, ridge.sweep, false, p)
+        // The shield: a classic outline, peaked at the top, pointed at the base.
+        val sw = r * 1.04f; val sh = r * 1.16f
+        val top = cy - sh / 2f; val bottom = cy + sh / 2f
+        val shield = android.graphics.Path()
+        shield.moveTo(cx, top)
+        shield.quadTo(cx + sw * 0.30f, top + sh * 0.10f, cx + sw / 2f, top + sh * 0.17f)
+        shield.lineTo(cx + sw / 2f, cy + sh * 0.10f)
+        shield.quadTo(cx + sw / 2f, cy + sh * 0.37f, cx, bottom)
+        shield.quadTo(cx - sw / 2f, cy + sh * 0.37f, cx - sw / 2f, cy + sh * 0.10f)
+        shield.lineTo(cx - sw / 2f, top + sh * 0.17f)
+        shield.quadTo(cx - sw * 0.30f, top + sh * 0.10f, cx, top)
+        shield.close()
+        // A soft glow under the line while ready, breathing with the ambient phase.
+        if (!locked) {
+            p.style = Paint.Style.STROKE
+            p.strokeJoin = Paint.Join.ROUND
+            p.color = line
+            p.alpha = (40 + pulse * 18 + breathe * 14).toInt().coerceIn(8, 90)
+            p.strokeWidth = r * 0.11f
+            canvas.drawPath(shield, p)
         }
+        p.style = Paint.Style.STROKE
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = line
+        p.alpha = if (locked) 255 else (215 + (breathe * 40)).toInt().coerceIn(0, 255)
+        p.strokeWidth = r * 0.048f
+        canvas.drawPath(shield, p)
         p.alpha = 255
 
-        // Keyhole heart: dark negative when ready, solid gold point when locked.
-        if (locked) {
-            p.style = Paint.Style.FILL
-            p.color = pal.accent
-            canvas.drawCircle(cx, ry, r * 0.07f, p)
-        } else {
-            p.style = Paint.Style.FILL
-            p.color = if (glassDisc) pal.bgDeep else pal.bg
-            canvas.drawCircle(cx, ry - r * 0.04f, r * 0.08f, p)
-            val path = android.graphics.Path()
-            path.moveTo(cx - r * 0.052f, ry + r * 0.012f)
-            path.lineTo(cx + r * 0.052f, ry + r * 0.012f)
-            path.lineTo(cx + r * 0.026f, ry + r * 0.155f)
-            path.lineTo(cx - r * 0.026f, ry + r * 0.155f)
-            path.close()
-            canvas.drawPath(path, p)
-        }
+        // The keyhole heart: solid silver, always read at any size.
+        p.style = Paint.Style.FILL
+        p.color = if (locked) silver else line
+        if (!locked) p.alpha = (215 + (breathe * 40)).toInt().coerceIn(0, 255)
+        canvas.drawCircle(cx, cy - sh * 0.02f, r * 0.115f, p)
+        val stem = android.graphics.Path()
+        stem.moveTo(cx - r * 0.058f, cy + sh * 0.045f)
+        stem.lineTo(cx + r * 0.058f, cy + sh * 0.045f)
+        stem.lineTo(cx + r * 0.092f, cy + sh * 0.27f)
+        stem.lineTo(cx - r * 0.092f, cy + sh * 0.27f)
+        stem.close()
+        canvas.drawPath(stem, p)
+        p.alpha = 255
 
-        // Progress sweep (hold to unlock on the home Seal).
+        // Progress sweep (hold to unlock on the home Seal): a silver arc on the rim.
         if (ringProgress > 0f) {
             p.style = Paint.Style.STROKE
             p.strokeCap = Paint.Cap.ROUND
-            p.strokeWidth = density * 3f
-            p.color = pal.accentBright
-            canvas.drawArc(ringRect, -90f, 360f * ringProgress.coerceIn(0f, 1f), false, p)
+            p.strokeWidth = r * 0.05f
+            p.color = silver
+            val progRect = RectF(cx - r * 0.885f, cy - r * 0.885f, cx + r * 0.885f, cy + r * 0.885f)
+            canvas.drawArc(progRect, -90f, 360f * ringProgress.coerceIn(0f, 1f), false, p)
         }
     }
 

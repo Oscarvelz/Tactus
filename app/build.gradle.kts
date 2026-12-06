@@ -10,8 +10,8 @@ android {
         applicationId = "com.oscarvelz.tactus"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.8.0"
+        versionCode = 13
+        versionName = "1.9.0"
     }
     // One fixed signing key for every build, kept in the repo (debug.p12).
     // Without this, each CI runner invents a new debug key and Android

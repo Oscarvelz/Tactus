@@ -249,6 +249,12 @@ class MainActivity : Activity() {
             return
         }
         LockService.start(this)
+        // Raise the holder from here too, while we are plainly in the foreground:
+        // it pins the device with Lock Task Mode, the deep half of the lock.
+        try {
+            startActivity(Intent(this, LockHolderActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        } catch (_: Exception) { /* the service raises it instead */ }
         refreshState()
         finish()
     }

@@ -42,6 +42,7 @@ class LockService : Service() {
 
         fun unlock(ctx: Context) {
             ctx.lockActive = false
+            LockHolderActivity.release()
             Persistence.disarmWatchdog(ctx)
             ctx.stopService(Intent(ctx, LockService::class.java))
         }
@@ -77,8 +78,22 @@ class LockService : Service() {
             buildOverlays()
             isRunning = true
         }
+        raiseHolder()
         Persistence.armWatchdog(this)
         return START_STICKY
+    }
+
+    /** Bring the invisible holder activity to the front so it can pin the device
+     *  with Lock Task Mode. The overlay permission exempts us from the background
+     *  activity-launch limits; if a phone still refuses, the overlay lock stands alone. */
+    private fun raiseHolder() {
+        if (LockHolderActivity.instance != null) return
+        try {
+            startActivity(
+                Intent(this, LockHolderActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            )
+        } catch (_: Exception) { /* overlay-only lock on this phone */ }
     }
 
     private fun startForegroundWithNotification() {

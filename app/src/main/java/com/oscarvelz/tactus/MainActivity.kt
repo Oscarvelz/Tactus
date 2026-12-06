@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Keep the corner bubble alive whenever the app is opened, so locking
         // never requires opening the app again.
-        if (bubbleEnabled && !lockActive && Settings.canDrawOverlays(this)) LockService.standby(this)
+        if (bubbleEnabled && !lockActive && Settings.canDrawOverlays(this)) LockService.standby(this, summon = true)
         val p = pal()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

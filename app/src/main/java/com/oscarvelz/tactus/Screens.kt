@@ -48,7 +48,7 @@ class UnlockActivity : Activity() {
             bubbleEnabled = it
             LockService.standby(this@UnlockActivity)
         })
-        root.addView(sliderCard("Bubble size", 44, 80, bubbleSizeDp, { "$it dp" }) {
+        root.addView(sliderCard("Bubble size", 36, 64, bubbleSizeDp, { "$it dp" }) {
             bubbleSizeDp = it
             LockService.standby(this@UnlockActivity)
         })

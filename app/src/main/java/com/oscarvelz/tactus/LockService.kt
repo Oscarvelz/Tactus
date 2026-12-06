@@ -26,9 +26,10 @@ import androidx.core.content.ContextCompat
  * The lock itself: a foreground service holding overlay windows that eat every touch.
  * The screen underneath keeps playing and stays on; touches do nothing.
  * The ways back in: the Seal at the centre of the screen (a touch anywhere calls
- * it up, tapping it the set number of times unlocks), the volume hold, and the
- * fixed bubble in the bottom-left corner, which is also the way to lock without
- * opening the app: one tap when open, the counted taps when locked.
+ * it up, tapping it the set number of times unlocks) and the volume hold.
+ * The bubble in the bottom-left corner exists only while unlocked: it is the
+ * way to lock again without opening the app, it hides itself when idle, and
+ * while the lock is on it is nowhere on the screen.
  */
 class LockService : Service() {
 
@@ -37,6 +38,7 @@ class LockService : Service() {
         const val ACTION_UNLOCK_NOTIFICATION = "com.oscarvelz.tactus.UNLOCK_NOTIFICATION"
         const val ACTION_LOCK = "com.oscarvelz.tactus.LOCK"
         const val ACTION_STANDBY = "com.oscarvelz.tactus.STANDBY"
+        const val EXTRA_SUMMON = "com.oscarvelz.tactus.SUMMON"
         private const val CHANNEL = "tactus_lock"
         @Volatile var isRunning = false
 
@@ -45,10 +47,14 @@ class LockService : Service() {
         }
 
         /** Keep the service alive showing only the corner bubble, so the lock
-         *  is one tap away without ever opening the app. */
-        fun standby(ctx: Context) {
+         *  is one tap away without ever opening the app. A summon (the app
+         *  itself was opened) also brings back a bubble he slid away. */
+        fun standby(ctx: Context, summon: Boolean = false) {
             try {
-                ContextCompat.startForegroundService(ctx, Intent(ctx, LockService::class.java).setAction(ACTION_STANDBY))
+                ContextCompat.startForegroundService(
+                    ctx,
+                    Intent(ctx, LockService::class.java).setAction(ACTION_STANDBY).putExtra(EXTRA_SUMMON, summon)
+                )
             } catch (_: Exception) { /* background start refused on this phone */ }
         }
 
@@ -72,8 +78,17 @@ class LockService : Service() {
     private var bubble: SealView? = null
     private var bubbleSizePx = 0
     private var bubbleType = 0
-    private var bubbleTapCount = 0
-    private var bubbleWindowEndAt = 0L
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    /** The bubble's two forms, the Logos pattern: full when in use, and when
+     *  idle it slides into its corner until only a sliver shows. A tap on the
+     *  sliver wakes it; a tap on the full bubble locks. */
+    private var bubbleExpanded = false
+    private val bubbleCollapse = Runnable { setBubbleExpanded(false) }
+    /** Set when he slides the bubble away to close it: it stays gone until
+     *  the app is opened or a lock cycle brings it back. */
+    private var bubbleDismissed = false
+    private var bubbleDownX = 0f
+    private var bubbleDownY = 0f
     private var intentionalStop = false
     private var tapCount = 0
     /** The counting window: every counted tap must land before this instant, or the count wipes.
@@ -97,6 +112,7 @@ class LockService : Service() {
         when (intent?.action) {
             ACTION_STANDBY -> {
                 if (!lockActive && !bubbleEnabled) { stopSelf(); return START_NOT_STICKY }
+                if (intent?.getBooleanExtra(EXTRA_SUMMON, false) == true) bubbleDismissed = false
                 startForegroundWithNotification()
                 if (!lockActive) {
                     teardownLockWindows()
@@ -126,11 +142,12 @@ class LockService : Service() {
      *  service is alive, the app layer otherwise). */
     private fun engageLock() {
         lockActive = true
+        bubbleDismissed = false // a new lock cycle re-arms the bubble for the next unlock
         startForegroundWithNotification()
         if (isRunning) teardownLockWindows()
         buildOverlays()
         isRunning = true
-        showBubble()
+        removeBubble() // a full lock leaves no door open, not even ours: the centre seal is the way back
         Persistence.armWatchdog(this)
     }
 
@@ -179,81 +196,126 @@ class LockService : Service() {
     }
 
     /** The bubble: a small Seal fixed in the bottom-left corner, always in the
-     *  same place, so the hand finds it without looking. Open ring: tap to lock.
-     *  Closed ring: the counted taps unlock, under the same three-second rule
-     *  as the centre seal, and its segments fill as the count lands. */
+     *  same place, so the hand finds it without looking. It exists only while
+     *  the screen is UNLOCKED: its one job is to lock again without opening
+     *  the app. While locked it is gone entirely, and the centre seal is the
+     *  only way back. The moment an unlock lands, the bubble appears in its
+     *  corner, full form; left alone for a few seconds it slides into the
+     *  corner until only a sliver shows, the way the Logos player hides.
+     *  A tap on the sliver wakes it; a tap on the full bubble locks; sliding
+     *  it up opens the app and sliding it down closes the bubble, also as
+     *  Logos does it. */
     private fun showBubble() {
-        if (!bubbleEnabled) { removeBubble(); return }
+        if (bubbleDismissed) return // he slid it away; only a summon or a new lock cycle brings it back
+        if (!bubbleEnabled || lockActive) { removeBubble(); return }
         val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
         val existing = bubble
-        // Rebuild if the size changed, or if the best layer changed under it:
-        // a bubble left on the app layer would sit under blockers that moved
-        // up to the accessibility layer, visible but unreachable.
+        // Rebuild if the size changed, or if the best layer changed under it.
         if (existing != null && (bubbleSizePx != sizePx || bubbleType != preferredType())) removeBubble()
-        val current = bubble
-        if (current != null) {
-            current.locked = lockActive
-            current.tapSegments = unlockTaps
-            current.tapFilled = 0
-            current.invalidate()
+        if (bubble != null) {
+            setBubbleExpanded(true)
             return
         }
-        val margin = (16 * resources.displayMetrics.density).toInt()
         val b = SealView(hostCtx()).apply {
             glassDisc = true
-            locked = lockActive
-            tapSegments = unlockTaps
-            tapFilled = 0
-            setOnClickListener { onBubbleTapped() }
+            locked = false
+            setOnTouchListener { _, ev -> onBubbleTouched(ev) }
         }
-        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-        if (lockActive && keepScreenOn) flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         val params = WindowManager.LayoutParams(
             sizePx, sizePx,
             preferredType(),
             flags, PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.START
-            x = margin; y = margin
-        }
+        ).apply { gravity = Gravity.BOTTOM or Gravity.START }
         addWindow(b, params)
         if (windowHosts.containsKey(b)) {
             bubble = b
             bubbleSizePx = sizePx
             bubbleType = params.type // the layer it actually landed on, after any fallback
+            bubbleParams = params
+            setBubbleExpanded(true)
         } else bubble = null
     }
 
+    /** Slide the bubble between its two forms: full in its corner with a
+     *  margin, or tucked into the corner with only a sliver showing. */
+    private fun setBubbleExpanded(expanded: Boolean) {
+        val b = bubble ?: return
+        val params = bubbleParams ?: return
+        bubbleExpanded = expanded
+        val density = resources.displayMetrics.density
+        if (expanded) {
+            val margin = (12 * density).toInt()
+            params.x = margin; params.y = margin
+        } else {
+            val sliver = (13 * density).toInt()
+            params.x = -(bubbleSizePx - sliver)
+            params.y = -(bubbleSizePx - sliver)
+        }
+        val host = windowHosts[b]
+        if (host != null) try { host.updateViewLayout(b, params) } catch (_: Exception) {}
+        handler.removeCallbacks(bubbleCollapse)
+        if (expanded) handler.postDelayed(bubbleCollapse, 4000)
+    }
+
     private fun removeBubble() {
+        handler.removeCallbacks(bubbleCollapse)
         bubble?.let { removeWindow(it) }
         bubble = null
         bubbleSizePx = 0
         bubbleType = 0
-        bubbleTapCount = 0
-        bubbleWindowEndAt = 0L
+        bubbleParams = null
+        bubbleExpanded = false
     }
 
-    private fun onBubbleTapped() {
-        if (!lockActive) {
-            engageLock()
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now > bubbleWindowEndAt) {
-            bubbleTapCount = 0
-            bubbleWindowEndAt = now + 3000
-        }
-        bubbleTapCount++
-        bubble?.let { it.tapSegments = unlockTaps; it.tapFilled = bubbleTapCount; it.invalidate() }
-        handler.postDelayed({
-            if (bubbleWindowEndAt == now + 3000) {
-                bubbleTapCount = 0
-                bubbleWindowEndAt = 0L
-                bubble?.let { b -> b.tapFilled = 0; b.invalidate() }
+    /** The bubble's gestures, again the Logos pattern: tap wakes it or locks;
+     *  slide it UP to open the app; slide it DOWN to close the bubble. */
+    private fun onBubbleTouched(ev: MotionEvent): Boolean {
+        when (ev.action) {
+            MotionEvent.ACTION_DOWN -> {
+                bubbleDownX = ev.rawX; bubbleDownY = ev.rawY
+                handler.removeCallbacks(bubbleCollapse) // a hand on it is use: it stays full
+                return true
             }
-        }, 3000)
-        if (bubbleTapCount >= unlockTaps) doUnlock()
+            MotionEvent.ACTION_UP -> {
+                val density = resources.displayMetrics.density
+                val dx = ev.rawX - bubbleDownX
+                val dy = ev.rawY - bubbleDownY
+                val slide = 48 * density
+                val tapSlop = 12 * density
+                when {
+                    dy < -slide && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> {
+                        // Slide up: open the app.
+                        try {
+                            startActivity(
+                                Intent(this, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            )
+                        } catch (_: Exception) {}
+                        setBubbleExpanded(true)
+                    }
+                    dy > slide && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> {
+                        // Slide down: close the bubble until it is summoned again.
+                        bubbleDismissed = true
+                        removeBubble()
+                    }
+                    kotlin.math.abs(dx) < tapSlop && kotlin.math.abs(dy) < tapSlop -> {
+                        if (lockActive) { removeBubble(); return true }
+                        if (!bubbleExpanded) setBubbleExpanded(true) // a tap on the sliver only wakes it
+                        else engageLock()
+                    }
+                    else -> setBubbleExpanded(true) // any other touch counts as use: restart the idle clock
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                setBubbleExpanded(bubbleExpanded)
+                return true
+            }
+        }
+        return true
     }
 
     private fun startForegroundWithNotification() {
@@ -298,11 +360,25 @@ class LockService : Service() {
         return v
     }
 
+    /** The real full screen, system bars included. displayMetrics leaves the
+     *  navigation strip out on some phones, and a lock that stops short of it
+     *  leaves a live, touchable strip along the bottom edge. */
+    private fun realScreenSize(): Pair<Int, Int> {
+        val wmgr = getSystemService(WindowManager::class.java)
+        return if (Build.VERSION.SDK_INT >= 30) {
+            val b = wmgr.currentWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            @Suppress("DEPRECATION") val p = android.graphics.Point()
+            @Suppress("DEPRECATION") wmgr.defaultDisplay.getRealSize(p)
+            p.x to p.y
+        }
+    }
+
     private fun buildOverlays() {
         wm = getSystemService(WindowManager::class.java)
         val metrics = resources.displayMetrics
-        val fullW = metrics.widthPixels
-        val fullH = metrics.heightPixels
+        val (fullW, fullH) = realScreenSize()
         when (lockMode) {
             "EDGES" -> {
                 val strip = (28 * metrics.density).toInt()
@@ -333,7 +409,7 @@ class LockService : Service() {
 
     private fun buildCenterSeal() {
         val sizePx = (sealSizeDp * resources.displayMetrics.density).toInt()
-        val metrics = resources.displayMetrics
+        val (fullW, fullH) = realScreenSize()
         val seal = SealView(hostCtx()).apply {
             glassDisc = true
             locked = true
@@ -342,7 +418,7 @@ class LockService : Service() {
             visibility = View.GONE
             setOnClickListener { onSealTapped() }
         }
-        val params = overlayParams(sizePx, sizePx, (metrics.widthPixels - sizePx) / 2, (metrics.heightPixels - sizePx) / 2)
+        val params = overlayParams(sizePx, sizePx, (fullW - sizePx) / 2, (fullH - sizePx) / 2)
         centerSeal = seal
         addWindow(seal, params)
     }

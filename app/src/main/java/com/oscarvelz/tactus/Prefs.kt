@@ -42,7 +42,7 @@ var Context.bubbleEnabled: Boolean
 
 /** Size of the corner bubble, dp. */
 var Context.bubbleSizeDp: Int
-    get() = sp().getInt("bubble_size_dp", 56)
+    get() = sp().getInt("bubble_size_dp", 44).coerceIn(32, 72)
     set(v) { sp().edit().putInt("bubble_size_dp", v).apply() }
 
 /** Size of the centre seal on the locked screen, dp. */

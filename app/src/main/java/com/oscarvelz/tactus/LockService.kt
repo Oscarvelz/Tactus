@@ -1,5 +1,6 @@
 package com.oscarvelz.tactus
 
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
@@ -88,6 +89,8 @@ class LockService : Service() {
      *  that docks it at its own edge, and two gates at the top while it is
      *  held: Close and Open app. */
     private var bubbleDocked = false
+    /** True while the tap-to-lock confirmation effect plays on the bubble. */
+    private var confirming = false
     /** Set when the Close gate takes it: it stays gone until the app is
      *  opened or a lock cycle brings it back. */
     private var bubbleDismissed = false
@@ -455,6 +458,38 @@ class LockService : Service() {
         } else { bubble = null; bubbleSizePx = 0 }
     }
 
+    /** The tap on the bubble no longer makes it vanish without a word: first
+     *  the seal confirms, a wave runs out from its heart, a silver arc sweeps
+     *  the rim full and the jewel swells a breath, and only when the sweep
+     *  completes does the lock land and the bubble leave (1.10.0, Oscar's
+     *  order: an effect of confirmation before disappearing). */
+    private fun confirmThenLock() {
+        val b = bubble ?: run { engageLock(); return }
+        if (confirming) return
+        confirming = true
+        handler.removeCallbacks(dockRun)
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = 430
+        anim.addUpdateListener {
+            val t = it.animatedValue as Float
+            b.ripple = t
+            b.ringProgress = t
+            val s = 1f + 0.10f * kotlin.math.sin(t * Math.PI).toFloat()
+            b.scaleX = s; b.scaleY = s
+            b.invalidate()
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(a: android.animation.Animator) {
+                confirming = false
+                b.ringProgress = 0f; b.ripple = -1f
+                b.scaleX = 1f; b.scaleY = 1f
+                if (bubble != null) engageLock()
+            }
+            override fun onAnimationCancel(a: android.animation.Animator) { confirming = false }
+        })
+        anim.start()
+    }
+
     private fun removeBubble() {
         handler.removeCallbacks(dockRun)
         longRun?.let { handler.removeCallbacks(it) }
@@ -477,6 +512,7 @@ class LockService : Service() {
      *  docks it at its edge; a long press opens the app; and while it is
      *  dragged, the two top gates stand: Close and Open app. */
     private fun onBubbleTouched(ev: MotionEvent): Boolean {
+        if (confirming) return true // the confirmation effect owns the bubble until the lock lands
         val params = bubbleParams ?: return true
         val b = bubble ?: return true
         when (ev.action) {
@@ -520,7 +556,7 @@ class LockService : Service() {
                     !bubbleMoved -> {
                         if (bubbleWasDocked) armDockTimer(15_000) // the wake earns a longer grace; the deed waits for a second tap
                         else if (lockActive) removeBubble()
-                        else engageLock()
+                        else confirmThenLock()
                     }
                     target == 0 -> { bubbleDismissed = true; removeBubble(); return true }
                     target == 1 -> { placeBubble(true); openApp() }

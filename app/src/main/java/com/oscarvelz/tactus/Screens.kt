@@ -44,7 +44,7 @@ class UnlockActivity : Activity() {
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
         root.addView(methodCard)
 
-        root.addView(switchCard("Corner bubble, fixed at the bottom left", bubbleEnabled) {
+        root.addView(switchCard("Floating bubble, movable among six places", bubbleEnabled) {
             bubbleEnabled = it
             LockService.standby(this@UnlockActivity)
         })

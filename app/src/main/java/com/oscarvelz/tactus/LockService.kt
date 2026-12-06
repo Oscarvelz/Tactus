@@ -1,5 +1,6 @@
 package com.oscarvelz.tactus
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -19,6 +21,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 
 
@@ -79,16 +82,29 @@ class LockService : Service() {
     private var bubbleSizePx = 0
     private var bubbleType = 0
     private var bubbleParams: WindowManager.LayoutParams? = null
-    /** The bubble's two forms, the Logos pattern: full when in use, and when
-     *  idle it slides into its corner until only a sliver shows. A tap on the
-     *  sliver wakes it; a tap on the full bubble locks. */
-    private var bubbleExpanded = false
-    private val bubbleCollapse = Runnable { setBubbleExpanded(false) }
-    /** Set when he slides the bubble away to close it: it stays gone until
-     *  the app is opened or a lock cycle brings it back. */
+    /** The bubble's movement is Logos's, ported from its BubbleService: six
+     *  named seats, a drag that follows the hand inside the edge corridor, a
+     *  flick that names a seat by direction and length, an outward slide
+     *  that docks it at its own edge, and two gates at the top while it is
+     *  held: Close and Open app. */
+    private var bubbleDocked = false
+    /** Set when the Close gate takes it: it stays gone until the app is
+     *  opened or a lock cycle brings it back. */
     private var bubbleDismissed = false
+    private var bubbleAnimator: ValueAnimator? = null
+    private val dockRun = Runnable { dockBubble() }
+    private var longRun: Runnable? = null
     private var bubbleDownX = 0f
     private var bubbleDownY = 0f
+    private var bubbleStartX = 0
+    private var bubbleStartY = 0
+    private var bubbleMoved = false
+    private var bubbleLongHit = false
+    private var bubbleWasDocked = false
+    private var gateViews = listOf<TextView>()
+    private var gateRects = listOf<Rect>()
+    private var gateHover = -1
+    private var gateHoverSince = 0L
     private var intentionalStop = false
     private var tapCount = 0
     /** The counting window: every counted tap must land before this instant, or the count wipes.
@@ -195,25 +211,222 @@ class LockService : Service() {
         try { host.removeView(v) } catch (_: Exception) {}
     }
 
-    /** The bubble: a small Seal fixed in the bottom-left corner, always in the
-     *  same place, so the hand finds it without looking. It exists only while
-     *  the screen is UNLOCKED: its one job is to lock again without opening
-     *  the app. While locked it is gone entirely, and the centre seal is the
-     *  only way back. The moment an unlock lands, the bubble appears in its
-     *  corner, full form; left alone for a few seconds it slides into the
-     *  corner until only a sliver shows, the way the Logos player hides.
-     *  A tap on the sliver wakes it; a tap on the full bubble locks; sliding
-     *  it up opens the app and sliding it down closes the bubble, also as
-     *  Logos does it. */
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun bubbleHalf(): Int = bubbleSizePx / 2
+
+    /** The six seats, Logos's own (its BubbleService, 1.4.231/233): 0 top-left,
+     *  1 top-right, 2 bottom-left, 3 bottom-right, 4 middle-left, 5 middle-right.
+     *  A seat is a NAME, never pixels: it is re-measured against the real screen
+     *  every time, so it cannot drift. The seat his hand last chose is kept. */
+    private fun seatPosition(seat: Int): Pair<Int, Int> {
+        val (sw, sh) = realScreenSize()
+        val bw = bubbleSizePx
+        val x = if (seat % 2 == 1) sw - bw - dp(4) else dp(4)
+        val y = when {
+            seat >= 4 -> (sh - bw) / 2
+            seat >= 2 -> sh - bw - dp(24)
+            else -> dp(28)
+        }
+        return Pair(x, y)
+    }
+
+    /** Where the bubble rests: its seat, shifted outward past its own edge
+     *  while docked, with half the jewel left showing (Logos 1.4.267's measure). */
+    private fun bubbleRestPosition(): Pair<Int, Int> {
+        val (x, y) = seatPosition(bubbleSeat)
+        if (!bubbleDocked) return Pair(x, y)
+        val over = bubbleSizePx / 2 + dp(4)
+        return if (bubbleSeat % 2 == 1) Pair(x + over, y) else Pair(x - over, y)
+    }
+
+    /** Glide (or place) the bubble at its rest position: Logos's 220 ms glide. */
+    private fun placeBubble(animate: Boolean) {
+        val b = bubble ?: return
+        val params = bubbleParams ?: return
+        val (tx, ty) = bubbleRestPosition()
+        bubbleAnimator?.cancel()
+        if (!animate || (params.x == tx && params.y == ty)) {
+            params.x = tx; params.y = ty
+            windowHosts[b]?.let { try { it.updateViewLayout(b, params) } catch (_: Exception) {} }
+            return
+        }
+        val sx = params.x; val sy = params.y
+        bubbleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                params.x = sx + ((tx - sx) * f).toInt()
+                params.y = sy + ((ty - sy) * f).toInt()
+                windowHosts[b]?.let { w -> try { w.updateViewLayout(b, params) } catch (_: Exception) {} }
+            }
+            start()
+        }
+    }
+
+    private fun armDockTimer(delayMs: Long = 3000) {
+        handler.removeCallbacks(dockRun)
+        handler.postDelayed(dockRun, delayMs)
+    }
+
+    /** The dock: after a short idle wait the bubble glides out to its seat's
+     *  own edge and stays there, half shown, until a hand takes it. */
+    private fun dockBubble() {
+        if (bubbleDocked || bubble == null || lockActive) return
+        bubbleDocked = true
+        placeBubble(true)
+    }
+
+    private fun undockBubble() {
+        handler.removeCallbacks(dockRun)
+        if (!bubbleDocked) return
+        bubbleDocked = false
+        placeBubble(true)
+    }
+
+    private fun nearestSeat(cx: Int, cy: Int): Int {
+        val hw = bubbleHalf()
+        var best = bubbleSeat; var bestD = Long.MAX_VALUE
+        for (s in 0..5) {
+            val (sx, sy) = seatPosition(s)
+            val dx = (sx + hw - cx).toLong(); val dy = (sy + hw - cy).toLong()
+            val dd = dx * dx + dy * dy
+            if (dd < bestD) { bestD = dd; best = s }
+        }
+        return best
+    }
+
+    /** The flick judge, Logos 1.4.235/240 ported whole: a flick names a
+     *  DIRECTION from the current seat. Places standing on the gesture's own
+     *  line (within ~23 degrees) are judged first: a short flick takes the
+     *  nearest of them, a long one the farthest. Only when no place stands
+     *  on the line does the wider field (~45 degrees) answer with its best
+     *  aligned place. A gesture aimed where no place lies wins nothing. */
+    private fun flickTarget(dx: Float, dy: Float, far: Boolean): Int? {
+        val len = Math.hypot(dx.toDouble(), dy.toDouble())
+        if (len < 1.0) return null
+        val ux = dx / len; val uy = dy / len
+        val home = bubbleSeat
+        val (hx, hy) = seatPosition(home)
+        var lineBest: Int? = null
+        var lineProj = if (far) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
+        var wideBest: Int? = null
+        var wideDot = 0.0
+        var wideProj = Double.POSITIVE_INFINITY
+        for (s in 0..5) {
+            if (s == home) continue
+            val (sx, sy) = seatPosition(s)
+            val vx = (sx - hx).toDouble(); val vy = (sy - hy).toDouble()
+            val vl = Math.hypot(vx, vy); if (vl < 1.0) continue
+            val dot = ux * (vx / vl) + uy * (vy / vl)
+            if (dot < 0.70) continue
+            val proj = vx * ux + vy * uy
+            if (dot >= 0.92 && (if (far) proj > lineProj else proj < lineProj)) { lineProj = proj; lineBest = s }
+            if (wideBest == null || dot > wideDot || (dot == wideDot && proj < wideProj)) { wideDot = dot; wideProj = proj; wideBest = s }
+        }
+        return lineBest ?: wideBest
+    }
+
+    /** The drag's corridor, Logos 1.4.270: while the hand carries the bubble,
+     *  its centre travels only inside the four edge bands (88 dp in from each
+     *  side); a finger that walks into the middle leaves the jewel at the
+     *  band's inner edge, sliding along it. */
+    private fun dragWindowFor(cx: Int, cy: Int): Pair<Int, Int> {
+        val (sw, sh) = realScreenSize()
+        val bw = bubbleSizePx
+        val minCx = dp(4) + bw / 2; val maxCx = sw - dp(4) - bw / 2
+        val minCy = dp(28) + bw / 2; val maxCy = sh - dp(24) - bw / 2
+        var ccx = cx.coerceIn(minCx, maxCx)
+        var ccy = cy.coerceIn(minCy, maxCy)
+        val band = dp(88)
+        val inBand = ccx <= minCx + band || ccx >= maxCx - band || ccy <= minCy + band || ccy >= maxCy - band
+        if (!inBand) {
+            val dL = ccx - (minCx + band); val dR = (maxCx - band) - ccx
+            val dT = ccy - (minCy + band); val dB = (maxCy - band) - ccy
+            when (minOf(dL, dR, dT, dB)) {
+                dL -> ccx = minCx + band
+                dR -> ccx = maxCx - band
+                dT -> ccy = minCy + band
+                else -> ccy = maxCy - band
+            }
+        }
+        return Pair(ccx - bw / 2, ccy - bw / 2)
+    }
+
+    /** While the bubble is held and dragged, two gates stand at the top of
+     *  the screen, Logos's own: Close and Open app. A gate takes the release
+     *  only when the hand rested on it for a beat (400 ms), so a gesture
+     *  that merely crosses a gate on its way somewhere never fires it. */
+    private fun showGates() {
+        if (gateViews.isNotEmpty()) return
+        val ctx = hostCtx()
+        val (sw, _) = realScreenSize()
+        val gw = dp(118); val gh = dp(46); val gy = dp(52); val gap = dp(14)
+        val x0 = (sw - (gw * 2 + gap)) / 2
+        val rects = mutableListOf<Rect>()
+        val views = mutableListOf<TextView>()
+        listOf("Close", "Open app").forEachIndexed { i, label ->
+            val gx = x0 + i * (gw + gap)
+            rects.add(Rect(gx, gy, gx + gw, gy + gh))
+            val tv = TextView(ctx).apply {
+                text = label
+                tBody()
+                gravity = Gravity.CENTER
+                background = ctx.card()
+            }
+            val lp = WindowManager.LayoutParams(
+                gw, gh, preferredType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START; x = gx; y = gy }
+            addWindow(tv, lp)
+            views.add(tv)
+        }
+        gateViews = views; gateRects = rects; gateHover = -1; gateHoverSince = 0L
+    }
+
+    private fun hideGates() {
+        gateViews.forEach { removeWindow(it) }
+        gateViews = listOf(); gateRects = listOf(); gateHover = -1; gateHoverSince = 0L
+    }
+
+    private fun updateGateHover(rawX: Float, rawY: Float) {
+        var idx = -1
+        gateRects.forEachIndexed { i, r -> if (rawX >= r.left && rawX < r.right && rawY >= r.top && rawY < r.bottom) idx = i }
+        if (idx != gateHover) {
+            gateHover = idx
+            gateHoverSince = System.currentTimeMillis()
+            val ctx = hostCtx()
+            gateViews.forEachIndexed { i, tv ->
+                tv.background = if (i == idx) ctx.card(ctx.pal().raised, ctx.pal().accent) else ctx.card()
+            }
+        }
+    }
+
+    private fun openApp() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            )
+        } catch (_: Exception) {}
+    }
+
+    /** The bubble: a small Seal that lives only while the screen is UNLOCKED.
+     *  Its one job is to lock again without opening the app; while locked it
+     *  is nowhere on the screen, and the centre seal is the only way back.
+     *  The moment an unlock lands, it appears at its seat, the place his hand
+     *  last chose among the six. */
     private fun showBubble() {
-        if (bubbleDismissed) return // he slid it away; only a summon or a new lock cycle brings it back
+        if (bubbleDismissed) return // the Close gate took it; only a summon or a new lock cycle brings it back
         if (!bubbleEnabled || lockActive) { removeBubble(); return }
         val sizePx = (bubbleSizeDp * resources.displayMetrics.density).toInt()
-        val existing = bubble
         // Rebuild if the size changed, or if the best layer changed under it.
-        if (existing != null && (bubbleSizePx != sizePx || bubbleType != preferredType())) removeBubble()
+        if (bubble != null && (bubbleSizePx != sizePx || bubbleType != preferredType())) removeBubble()
         if (bubble != null) {
-            setBubbleExpanded(true)
+            bubbleDocked = false
+            placeBubble(false)
+            armDockTimer()
             return
         }
         val b = SealView(hostCtx()).apply {
@@ -228,90 +441,125 @@ class LockService : Service() {
             sizePx, sizePx,
             preferredType(),
             flags, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.START }
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        bubbleSizePx = sizePx // the seat is measured with the size already set
+        val (sx, sy) = seatPosition(bubbleSeat)
+        params.x = sx; params.y = sy
         addWindow(b, params)
         if (windowHosts.containsKey(b)) {
             bubble = b
-            bubbleSizePx = sizePx
             bubbleType = params.type // the layer it actually landed on, after any fallback
             bubbleParams = params
-            setBubbleExpanded(true)
-        } else bubble = null
-    }
-
-    /** Slide the bubble between its two forms: full in its corner with a
-     *  margin, or tucked into the corner with only a sliver showing. */
-    private fun setBubbleExpanded(expanded: Boolean) {
-        val b = bubble ?: return
-        val params = bubbleParams ?: return
-        bubbleExpanded = expanded
-        val density = resources.displayMetrics.density
-        if (expanded) {
-            val margin = (12 * density).toInt()
-            params.x = margin; params.y = margin
-        } else {
-            val sliver = (13 * density).toInt()
-            params.x = -(bubbleSizePx - sliver)
-            params.y = -(bubbleSizePx - sliver)
-        }
-        val host = windowHosts[b]
-        if (host != null) try { host.updateViewLayout(b, params) } catch (_: Exception) {}
-        handler.removeCallbacks(bubbleCollapse)
-        if (expanded) handler.postDelayed(bubbleCollapse, 4000)
+            bubbleDocked = false
+            armDockTimer()
+        } else { bubble = null; bubbleSizePx = 0 }
     }
 
     private fun removeBubble() {
-        handler.removeCallbacks(bubbleCollapse)
+        handler.removeCallbacks(dockRun)
+        longRun?.let { handler.removeCallbacks(it) }
+        bubbleAnimator?.cancel()
+        hideGates()
         bubble?.let { removeWindow(it) }
         bubble = null
         bubbleSizePx = 0
         bubbleType = 0
         bubbleParams = null
-        bubbleExpanded = false
+        bubbleDocked = false
+        bubbleMoved = false
+        bubbleLongHit = false
     }
 
-    /** The bubble's gestures, again the Logos pattern: tap wakes it or locks;
-     *  slide it UP to open the app; slide it DOWN to close the bubble. */
+    /** The bubble's hand, Logos's attachDrag ported: a tap locks (a tap on
+     *  the docked bubble only wakes it); a slow drag carries it inside the
+     *  edge corridor and rests it at the nearest seat; a fast flick names a
+     *  seat by direction and length; a slide pushed outward past its seat
+     *  docks it at its edge; a long press opens the app; and while it is
+     *  dragged, the two top gates stand: Close and Open app. */
     private fun onBubbleTouched(ev: MotionEvent): Boolean {
+        val params = bubbleParams ?: return true
+        val b = bubble ?: return true
         when (ev.action) {
             MotionEvent.ACTION_DOWN -> {
+                bubbleWasDocked = bubbleDocked
+                if (bubbleDocked) undockBubble()
+                handler.removeCallbacks(dockRun)
+                bubbleLongHit = false
+                bubbleMoved = false
                 bubbleDownX = ev.rawX; bubbleDownY = ev.rawY
-                handler.removeCallbacks(bubbleCollapse) // a hand on it is use: it stays full
+                bubbleStartX = params.x; bubbleStartY = params.y
+                longRun = Runnable {
+                    if (!bubbleMoved) {
+                        bubbleLongHit = true
+                        openApp()
+                    }
+                }
+                handler.postDelayed(longRun!!, 500)
                 return true
             }
-            MotionEvent.ACTION_UP -> {
-                val density = resources.displayMetrics.density
-                val dx = ev.rawX - bubbleDownX
-                val dy = ev.rawY - bubbleDownY
-                val slide = 48 * density
-                val tapSlop = 12 * density
-                when {
-                    dy < -slide && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> {
-                        // Slide up: open the app.
-                        try {
-                            startActivity(
-                                Intent(this, MainActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                            )
-                        } catch (_: Exception) {}
-                        setBubbleExpanded(true)
-                    }
-                    dy > slide && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> {
-                        // Slide down: close the bubble until it is summoned again.
-                        bubbleDismissed = true
-                        removeBubble()
-                    }
-                    kotlin.math.abs(dx) < tapSlop && kotlin.math.abs(dy) < tapSlop -> {
-                        if (lockActive) { removeBubble(); return true }
-                        if (!bubbleExpanded) setBubbleExpanded(true) // a tap on the sliver only wakes it
-                        else engageLock()
-                    }
-                    else -> setBubbleExpanded(true) // any other touch counts as use: restart the idle clock
+            MotionEvent.ACTION_MOVE -> {
+                val dx = ev.rawX - bubbleDownX; val dy = ev.rawY - bubbleDownY
+                if (Math.abs(dx) + Math.abs(dy) > dp(9)) bubbleMoved = true
+                if (bubbleMoved) {
+                    longRun?.let { handler.removeCallbacks(it) }
+                    if (bubbleDocked) undockBubble()
+                    if (gateViews.isEmpty()) showGates()
+                    val (nx, ny) = dragWindowFor(bubbleStartX + bubbleHalf() + dx.toInt(), bubbleStartY + bubbleHalf() + dy.toInt())
+                    params.x = nx; params.y = ny
+                    windowHosts[b]?.let { try { it.updateViewLayout(b, params) } catch (_: Exception) {} }
+                    updateGateHover(ev.rawX, ev.rawY)
                 }
                 return true
             }
+            MotionEvent.ACTION_UP -> {
+                longRun?.let { handler.removeCallbacks(it) }
+                val target = if (gateHover >= 0 && System.currentTimeMillis() - gateHoverSince >= 400) gateHover else -1
+                hideGates()
+                when {
+                    bubbleLongHit -> bubbleLongHit = false
+                    !bubbleMoved -> {
+                        if (bubbleWasDocked) armDockTimer(15_000) // the wake earns a longer grace; the deed waits for a second tap
+                        else if (lockActive) removeBubble()
+                        else engageLock()
+                    }
+                    target == 0 -> { bubbleDismissed = true; removeBubble(); return true }
+                    target == 1 -> { placeBubble(true); openApp() }
+                    else -> {
+                        val fdx = ev.rawX - bubbleDownX; val fdy = ev.rawY - bubbleDownY
+                        val dist = Math.hypot(fdx.toDouble(), fdy.toDouble())
+                        val dur = ev.eventTime - ev.downTime
+                        val isFlick = dist >= dp(24) && dur in 1..400 && dist / dur >= 0.45
+                        val flick = if (isFlick) flickTarget(fdx, fdy, far = dist >= dp(130)) else null
+                        if (flick != null) {
+                            bubbleSeat = flick
+                            placeBubble(true)
+                        } else {
+                            val hw = bubbleHalf()
+                            val nearSeat = nearestSeat(params.x + hw, params.y + hw)
+                            // The outward slide is judged on the FINGER (Logos
+                            // 1.4.271): it travelled toward the seat's own edge
+                            // and its release passed the seat's centre that way.
+                            val (hx, _) = seatPosition(bubbleSeat)
+                            val sign = if (bubbleSeat % 2 == 1) 1 else -1
+                            val pastHome = (ev.rawX - (hx + hw)) * sign >= dp(16)
+                            val outSlide = dist >= dp(30) && pastHome && fdx * sign > 0 &&
+                                Math.abs(fdx.toDouble()) >= 0.55 * dist
+                            bubbleSeat = nearSeat
+                            if (outSlide) dockBubble() else placeBubble(true)
+                        }
+                    }
+                }
+                if (bubble != null && !bubbleDocked) armDockTimer()
+                return true
+            }
             MotionEvent.ACTION_CANCEL -> {
-                setBubbleExpanded(bubbleExpanded)
+                longRun?.let { handler.removeCallbacks(it) }
+                hideGates()
+                if (bubbleMoved) {
+                    bubbleSeat = nearestSeat(params.x + bubbleHalf(), params.y + bubbleHalf())
+                    placeBubble(true)
+                }
+                if (bubble != null && !bubbleDocked) armDockTimer()
                 return true
             }
         }

@@ -45,6 +45,12 @@ var Context.bubbleSizeDp: Int
     get() = sp().getInt("bubble_size_dp", 44).coerceIn(32, 72)
     set(v) { sp().edit().putInt("bubble_size_dp", v).apply() }
 
+/** The bubble's seat among Logos's six: 0 top-left, 1 top-right, 2 bottom-left,
+ *  3 bottom-right, 4 middle-left, 5 middle-right. A name, never pixels. */
+var Context.bubbleSeat: Int
+    get() = sp().getInt("bubble_seat", 2).coerceIn(0, 5)
+    set(v) { sp().edit().putInt("bubble_seat", v).apply() }
+
 /** Size of the centre seal on the locked screen, dp. */
 var Context.sealSizeDp: Int
     get() = sp().getInt("seal_size_dp", 76)

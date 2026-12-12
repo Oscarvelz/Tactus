@@ -37,6 +37,8 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var holdStart = 0L
     private var holding = false
+    private lateinit var scroll: ScrollView
+    private val doorRows = mutableListOf<LinearLayout>()
 
     private companion object { const val TILE_H = 158 }
 
@@ -142,7 +144,32 @@ class MainActivity : Activity() {
         })
         root.addView(promise, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
 
-        setContentView(ScrollView(this).apply { setBackgroundColor(p.bg); addView(root) })
+        scroll = ScrollView(this).apply { setBackgroundColor(p.bg); addView(root) }
+        setContentView(scroll)
+        // Pop-up and split windows (Oscar's report, 2026-12-12): the home was
+        // measured for a full screen, so in a floating window the plinth
+        // alone overflowed the viewport and the seal filled the window.
+        // The home now fits itself to the window it actually has, and
+        // refits when the window is resized. On a full screen the numbers
+        // resolve to exactly the old measures, so nothing changes there.
+        scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            fitToWindow(scroll.width, scroll.height)
+        }
+    }
+
+    private fun fitToWindow(w: Int, h: Int) {
+        if (w == 0 || h == 0) return
+        val sealTarget = minOf(dp(216), maxOf(dp(110), minOf((h * 0.30f).toInt(), w - dp(96))))
+        val lp = seal.layoutParams
+        if (lp.width != sealTarget) {
+            lp.width = sealTarget; lp.height = sealTarget
+            seal.layoutParams = lp
+        }
+        val tileTarget = if (h < dp(720)) maxOf(dp(110), minOf(dp(TILE_H), (h * 0.17f).toInt())) else dp(TILE_H)
+        for (row in doorRows) {
+            val rlp = row.layoutParams
+            if (rlp.height != tileTarget) { rlp.height = tileTarget; row.layoutParams = rlp }
+        }
     }
 
     private fun doorRow(left: LinearLayout, right: LinearLayout): LinearLayout {
@@ -150,6 +177,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(TILE_H)).apply { topMargin = dp(12) }
         }
+        doorRows.add(row)
         row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         row.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { leftMargin = dp(12) })
         return row

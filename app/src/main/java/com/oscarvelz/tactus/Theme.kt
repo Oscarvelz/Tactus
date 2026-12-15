@@ -134,6 +134,17 @@ fun android.app.Activity.chipRow(options: List<String>, selected: Int, onSelect:
             if (i > 0) leftMargin = dp(8)
         })
     }
+    // One row, one height (the wrap law, Oscar's pop-up screenshot of
+    // 2026-12-15): a label that wraps to two lines must not make its chip
+    // taller than its neighbours. After the first layout, every chip in
+    // the row takes the tallest chip's height, text centred inside.
+    row.post {
+        val tallest = chips.maxOfOrNull { it.height } ?: 0
+        if (tallest > 0) for (c in chips) {
+            val lp = c.layoutParams
+            if (lp.height != tallest) { lp.height = tallest; c.layoutParams = lp }
+        }
+    }
     return row
 }
 

@@ -238,11 +238,23 @@ class LockService : Service() {
         return Pair(x, y)
     }
 
-    /** Where the bubble rests: its seat, shifted outward past its own edge
-     *  while docked, leaving the owner's chosen percent of the jewel
-     *  showing (Logos's dock formula, its look measure). */
+    /** The seat wearing its short displacement: the six seats stand as
+     *  named, and the owner's nudge (a drag that ended near home) shifts
+     *  the rest a little off the seat, clamped to the screen. */
+    private fun nudgedSeatPosition(): Pair<Int, Int> {
+        val (sx, sy) = seatPosition(bubbleSeat)
+        if (bubbleNudgeX == 0 && bubbleNudgeY == 0) return Pair(sx, sy)
+        val (sw, sh) = realScreenSize()
+        val x = (sx + bubbleNudgeX).coerceIn(0, sw - bubbleSizePx)
+        val y = (sy + bubbleNudgeY).coerceIn(dp(20), sh - bubbleSizePx - dp(16))
+        return Pair(x, y)
+    }
+
+    /** Where the bubble rests: its (nudged) seat, shifted outward past its
+     *  own edge while docked, leaving the owner's chosen percent of the
+     *  jewel showing (Logos's dock formula, its look measure). */
     private fun bubbleRestPosition(): Pair<Int, Int> {
-        val (x, y) = seatPosition(bubbleSeat)
+        val (x, y) = nudgedSeatPosition()
         if (!bubbleDocked) return Pair(x, y)
         val over = bubbleSizePx * (100 - bubblePeekPct) / 100 + dp(4)
         return if (bubbleSeat % 2 == 1) Pair(x + over, y) else Pair(x - over, y)
@@ -686,6 +698,7 @@ class LockService : Service() {
                         val flick = if (isFlick) flickTarget(fdx, fdy, far = dist >= dp(130)) else null
                         if (flick != null) {
                             bubbleSeat = flick
+                            bubbleNudgeX = 0; bubbleNudgeY = 0
                             placeBubble(true)
                         } else {
                             val hw = bubbleHalf()
@@ -693,13 +706,33 @@ class LockService : Service() {
                             // The outward slide is judged on the FINGER (Logos
                             // 1.4.271): it travelled toward the seat's own edge
                             // and its release passed the seat's centre that way.
-                            val (hx, _) = seatPosition(bubbleSeat)
+                            val (hx, hy) = seatPosition(bubbleSeat)
                             val sign = if (bubbleSeat % 2 == 1) 1 else -1
                             val pastHome = (ev.rawX - (hx + hw)) * sign >= dp(16)
                             val outSlide = dist >= dp(30) && pastHome && fdx * sign > 0 &&
                                 Math.abs(fdx.toDouble()) >= 0.55 * dist
-                            bubbleSeat = nearSeat
-                            if (outSlide) dockBubble() else placeBubble(true)
+                            when {
+                                outSlide -> dockBubble()
+                                nearSeat != bubbleSeat -> {
+                                    bubbleSeat = nearSeat
+                                    bubbleNudgeX = 0; bubbleNudgeY = 0
+                                    placeBubble(true)
+                                }
+                                else -> {
+                                    // The short displacement (Oscar, 2026-12-15):
+                                    // a drag that ends near its own seat leaves
+                                    // the bubble resting a little off the seat,
+                                    // as Logos allows; the six seats stand.
+                                    val offX = params.x - hx; val offY = params.y - hy
+                                    if (Math.hypot(offX.toDouble(), offY.toDouble()) <= dp(72)) {
+                                        bubbleNudgeX = offX.coerceIn(-dp(72), dp(72))
+                                        bubbleNudgeY = offY.coerceIn(-dp(72), dp(72))
+                                    } else {
+                                        bubbleNudgeX = 0; bubbleNudgeY = 0
+                                    }
+                                    placeBubble(true)
+                                }
+                            }
                         }
                     }
                 }
@@ -710,7 +743,19 @@ class LockService : Service() {
                 longRun?.let { handler.removeCallbacks(it) }
                 hideGates()
                 if (bubbleMoved) {
-                    bubbleSeat = nearestSeat(params.x + bubbleHalf(), params.y + bubbleHalf())
+                    val hw = bubbleHalf()
+                    val nearSeat = nearestSeat(params.x + hw, params.y + hw)
+                    val (hx, hy) = seatPosition(bubbleSeat)
+                    if (nearSeat != bubbleSeat) {
+                        bubbleSeat = nearSeat
+                        bubbleNudgeX = 0; bubbleNudgeY = 0
+                    } else {
+                        val offX = params.x - hx; val offY = params.y - hy
+                        if (Math.hypot(offX.toDouble(), offY.toDouble()) <= dp(72)) {
+                            bubbleNudgeX = offX.coerceIn(-dp(72), dp(72))
+                            bubbleNudgeY = offY.coerceIn(-dp(72), dp(72))
+                        } else { bubbleNudgeX = 0; bubbleNudgeY = 0 }
+                    }
                     placeBubble(true)
                 }
                 if (bubble != null && !bubbleDocked) armDockTimer()

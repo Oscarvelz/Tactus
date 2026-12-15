@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private var holdStart = 0L
     private var holding = false
     private lateinit var scroll: ScrollView
+    private lateinit var rootLayout: LinearLayout
     private val doorRows = mutableListOf<LinearLayout>()
 
     private companion object { const val TILE_H = 158 }
@@ -53,9 +54,11 @@ class MainActivity : Activity() {
         val p = pal()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(p.bg)
             padAll(16, 20, 16, 24)
         }
+        rootLayout = root
 
         // Header: wordmark and the mark itself.
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -159,12 +162,25 @@ class MainActivity : Activity() {
 
     private fun fitToWindow(w: Int, h: Int) {
         if (w == 0 || h == 0) return
-        val sealTarget = minOf(dp(216), maxOf(dp(110), minOf((h * 0.30f).toInt(), w - dp(96))))
+        // The seal takes what the window leaves after everything else on
+        // the home is paid for (about 344 dp: header, readiness, the
+        // plinth's own text and chips, margins), so in a pop-up the whole
+        // first group stands complete in the window, nothing clipped at
+        // the bottom edge (Oscar's screenshots, 2026-12-15). On a full
+        // screen the budget is generous and the cap restores 216 dp.
+        val sealTarget = if (h < dp(720))
+            minOf(dp(216), maxOf(dp(96), h - dp(344)), w - dp(96))
+        else
+            minOf(dp(216), w - dp(96))
         val lp = seal.layoutParams
         if (lp.width != sealTarget) {
             lp.width = sealTarget; lp.height = sealTarget
             seal.layoutParams = lp
         }
+        // When the whole home is shorter than the window, it stands
+        // centred in it (the root's gravity does the centring once its
+        // minimum height fills the viewport).
+        if (rootLayout.minimumHeight != h) rootLayout.minimumHeight = h
         val tileTarget = if (h < dp(720)) maxOf(dp(110), minOf(dp(TILE_H), (h * 0.17f).toInt())) else dp(TILE_H)
         for (row in doorRows) {
             val rlp = row.layoutParams

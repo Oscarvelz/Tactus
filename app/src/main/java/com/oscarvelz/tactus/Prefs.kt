@@ -62,6 +62,18 @@ var Context.bubblePeekPct: Int
     get() = sp().getInt("bubble_peek_pct", 50).coerceIn(10, 100)
     set(v) { sp().edit().putInt("bubble_peek_pct", v).apply() }
 
+/** The short displacement (Oscar's ask, 2026-12-15, Logos's own courtesy):
+ *  a drag that ends near the bubble's seat leaves it resting a little off
+ *  the seat, by these pixel offsets, and the six seats stand untouched.
+ *  The nudge belongs to the seat it was made on: naming another seat with
+ *  a flick or a full drag clears it. */
+var Context.bubbleNudgeX: Int
+    get() = sp().getInt("bubble_nudge_x", 0)
+    set(v) { sp().edit().putInt("bubble_nudge_x", v).apply() }
+var Context.bubbleNudgeY: Int
+    get() = sp().getInt("bubble_nudge_y", 0)
+    set(v) { sp().edit().putInt("bubble_nudge_y", v).apply() }
+
 /** Size of the corner bubble, dp. */
 var Context.bubbleSizeDp: Int
     get() = sp().getInt("bubble_size_dp", 44).coerceIn(32, 72)

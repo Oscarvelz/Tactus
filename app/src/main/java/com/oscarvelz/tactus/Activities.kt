@@ -128,87 +128,207 @@ class SurvivalActivity : Activity() {
 /**
  * Editor for custom lock areas: add blocks, drag them, resize the selected one, save.
  * The same blocks serve as the ghost touch shield: mark a damaged area once and it stays blocked.
+ * Wrap pass (2026-12-19, Oscar's capture): the actions live in one tray with the
+ * room's standard header, the instruction is one line inside the tray, and the
+ * stage holds a drawn frame of the real screen in its own proportions. Blocks
+ * live inside the frame and save fractions of it, so a block lands on the
+ * locked screen where it was drawn. Before the frame, fractions were of the
+ * canvas under the toolbar and every zone landed lower than drawn.
  */
 class CustomAreaActivity : Activity() {
-    private lateinit var canvas: FrameLayout
+    private lateinit var stage: FrameLayout
+    private lateinit var frame: FrameLayout
+    private lateinit var hint: TextView
+    private val blocks = mutableListOf<View>()
     private var selected: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(pal().bg) }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(10), dp(8), dp(6)) }
-        fun barBtn(text: String, onClick: () -> Unit) = Button(this).apply {
-            this.text = text; tDoor(); textSize = 13f
-            setPadding(dp(8), dp(9), dp(8), dp(9))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(pal().bg); padAll(16, 20, 16, 16)
+        }
+        roomHeader(root, "My zones")
+
+        // The five actions live in one tray, equal in size; Save wears the
+        // accent border because it is the door that finishes. The one line
+        // of instruction lives inside the tray, never loose on the ground.
+        val tray = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = card(); padAll(16, 14, 16, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun trayBtn(text: String, save: Boolean = false, onClick: () -> Unit) = Button(this).apply {
+            this.text = text; isAllCaps = false; textSize = 13f
+            setTextColor(if (save) pal().accentBright else pal().text)
+            if (save) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = card(fill = pal().raised, border = if (save) pal().accent else pal().borderQuiet, radiusDp = 16)
+            setPadding(dp(4), 0, dp(4), 0)
             setOnClickListener { onClick() }
         }
-        bar.addView(barBtn("Add") { addBlock(0.3f, 0.3f, 0.6f, 0.5f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(barBtn("Bigger") { resizeSelected(1.2f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(barBtn("Smaller") { resizeSelected(0.85f) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(barBtn("Delete") { selected?.let { canvas.removeView(it) }; selected = null }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(barBtn("Save") { save() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(bar)
-        root.addView(TextView(this).apply {
-            text = "Drag each block where touches must do nothing. These areas are also your shield for a damaged screen area that touches itself."
-            tSecondary(); setPadding(dp(16), dp(2), dp(16), dp(10))
+        fun btnLp(first: Boolean) = LinearLayout.LayoutParams(0, dp(46), 1f).apply { if (!first) leftMargin = dp(8) }
+        row.addView(trayBtn("Add") { addBlock() }, btnLp(true))
+        row.addView(trayBtn("Bigger") { resizeSelected(1.2f) }, btnLp(false))
+        row.addView(trayBtn("Smaller") { resizeSelected(0.85f) }, btnLp(false))
+        row.addView(trayBtn("Delete") { deleteSelected() }, btnLp(false))
+        row.addView(trayBtn("Save", save = true) { save() }, btnLp(false))
+        tray.addView(row)
+        tray.addView(TextView(this).apply {
+            text = "Drag each block where touches must do nothing."
+            tSecondary(); setPadding(0, dp(10), 0, 0)
         })
-        canvas = FrameLayout(this).apply { setBackgroundColor(pal().sunken) }
-        root.addView(canvas, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(tray)
+
+        stage = FrameLayout(this).apply {
+            background = card(fill = pal().sunken, border = pal().borderQuiet)
+        }
+        root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(12) })
+        frame = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(pal().bg)
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), pal().border)
+            }
+        }
+        stage.addView(frame)
+        hint = TextView(this).apply {
+            text = "No areas yet. Add places the first block."
+            tSecondary(); gravity = android.view.Gravity.CENTER
+        }
+        frame.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
-        canvas.post {
-            customZones.forEach { z -> addBlock(z.left, z.top, z.right, z.bottom) }
+        stage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitFrame() }
+        stage.post {
+            fitFrame()
+            frame.post {
+                customZones.forEach { z -> addBlock(z) }
+                refreshHint()
+            }
         }
     }
 
-    private fun addBlock(l: Float, t: Float, r: Float, b: Float) {
-        val w = canvas.width; val h = canvas.height
-        if (w == 0 || h == 0) return
-        val v = View(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(pal().accentSoft)
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), pal().accent)
-            }
-            layoutParams = FrameLayout.LayoutParams(((r - l) * w).toInt().coerceAtLeast(40), ((b - t) * h).toInt().coerceAtLeast(40))
-            x = l * w; y = t * h
+    /** The physical display's size, the same measure the lock itself uses,
+     *  so the drawn frame keeps the screen's true proportions. */
+    private fun realDisplaySize(): Pair<Int, Int> {
+        return if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val b = windowManager.maximumWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            val p = android.graphics.Point()
+            @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealSize(p)
+            p.x to p.y
         }
+    }
+
+    /** Fit the screen frame inside the stage, centered, and put every
+     *  block back at its saved fraction of the frame. */
+    private fun fitFrame() {
+        val sw = stage.width; val sh = stage.height
+        if (sw == 0 || sh == 0) return
+        val (dw, dh) = realDisplaySize()
+        if (dw == 0 || dh == 0) return
+        val inset = dp(14)
+        val scale = minOf((sw - inset * 2).toFloat() / dw, (sh - inset * 2).toFloat() / dh)
+        val fw = (dw * scale).toInt().coerceAtLeast(1)
+        val fh = (dh * scale).toInt().coerceAtLeast(1)
+        frame.layoutParams = FrameLayout.LayoutParams(fw, fh)
+        frame.x = ((sw - fw) / 2).toFloat()
+        frame.y = ((sh - fh) / 2).toFloat()
+        blocks.forEach { placeBlock(it) }
+    }
+
+    private fun addBlock(zone: Zone? = null) {
+        val z = zone ?: run {
+            // A new block is born centered, and each next one steps a little
+            // down and right so blocks never stack exactly on each other.
+            val off = (blocks.size % 5) * 0.045f
+            val l = (0.33f + off).coerceAtMost(0.58f)
+            val t = (0.36f + off).coerceAtMost(0.60f)
+            Zone(l, t, (l + 0.34f).coerceAtMost(0.97f), (t + 0.24f).coerceAtMost(0.97f))
+        }
+        val v = View(this).apply { tag = z }
         var dx = 0f; var dy = 0f
         v.setOnTouchListener { view, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> { dx = ev.rawX - view.x; dy = ev.rawY - view.y; select(view); true }
                 MotionEvent.ACTION_MOVE -> {
-                    view.x = (ev.rawX - dx).coerceIn(0f, (canvas.width - view.width).toFloat())
-                    view.y = (ev.rawY - dy).coerceIn(0f, (canvas.height - view.height).toFloat())
+                    val fw = frame.width; val fh = frame.height
+                    if (fw == 0 || fh == 0) return@setOnTouchListener true
+                    view.x = (ev.rawX - dx).coerceIn(0f, (fw - view.width).toFloat())
+                    view.y = (ev.rawY - dy).coerceIn(0f, (fh - view.height).toFloat())
+                    view.tag = Zone(view.x / fw, view.y / fh, (view.x + view.width) / fw, (view.y + view.height) / fh)
                     true
                 }
                 else -> false
             }
         }
-        canvas.addView(v)
+        frame.addView(v)
+        blocks.add(v)
         select(v)
+        placeBlock(v)
+        refreshHint()
+    }
+
+    /** Position a block from its saved fraction of the frame, and paint it:
+     *  the selected block wears a thicker, brighter border at full strength;
+     *  the rest rest quieter. Selection never rides on one signal alone. */
+    private fun placeBlock(v: View) {
+        val fw = frame.width; val fh = frame.height
+        if (fw == 0 || fh == 0) return
+        val z = v.tag as Zone
+        v.layoutParams = FrameLayout.LayoutParams(
+            ((z.right - z.left) * fw).toInt().coerceAtLeast(dp(40)),
+            ((z.bottom - z.top) * fh).toInt().coerceAtLeast(dp(40))
+        )
+        v.x = z.left * fw
+        v.y = z.top * fh
+        paintBlock(v)
+    }
+
+    private fun paintBlock(v: View) {
+        val isSel = v == selected
+        v.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(pal().accentSoft)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(if (isSel) 2 else 1), if (isSel) pal().accentBright else pal().accent)
+        }
+        v.alpha = if (isSel) 1f else 0.55f
     }
 
     private fun select(v: View) {
         selected = v
-        for (i in 0 until canvas.childCount) canvas.getChildAt(i).alpha = if (canvas.getChildAt(i) == v) 1f else 0.6f
+        blocks.forEach { paintBlock(it) }
+    }
+
+    private fun deleteSelected() {
+        val v = selected ?: return
+        frame.removeView(v)
+        blocks.remove(v)
+        selected = blocks.lastOrNull()
+        blocks.forEach { paintBlock(it) }
+        refreshHint()
     }
 
     private fun resizeSelected(f: Float) {
         val v = selected ?: return
-        val lp = v.layoutParams as FrameLayout.LayoutParams
-        lp.width = (lp.width * f).toInt().coerceIn(40, canvas.width)
-        lp.height = (lp.height * f).toInt().coerceIn(40, canvas.height)
-        v.layoutParams = lp
+        val z = v.tag as Zone
+        val cx = (z.left + z.right) / 2f; val cy = (z.top + z.bottom) / 2f
+        val fw = frame.width; val fh = frame.height
+        val minW = if (fw > 0) dp(40).toFloat() / fw else 0.05f
+        val minH = if (fh > 0) dp(40).toFloat() / fh else 0.05f
+        val w = ((z.right - z.left) * f).coerceIn(minW, 1f)
+        val h = ((z.bottom - z.top) * f).coerceIn(minH, 1f)
+        val l = (cx - w / 2f).coerceIn(0f, 1f - w)
+        val t = (cy - h / 2f).coerceIn(0f, 1f - h)
+        v.tag = Zone(l, t, l + w, t + h)
+        placeBlock(v)
+    }
+
+    private fun refreshHint() {
+        hint.visibility = if (blocks.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun save() {
-        val w = canvas.width.toFloat(); val h = canvas.height.toFloat()
-        if (w == 0f || h == 0f) return
-        val zones = mutableListOf<Zone>()
-        for (i in 0 until canvas.childCount) {
-            val v = canvas.getChildAt(i)
-            zones.add(Zone(v.x / w, v.y / h, (v.x + v.width) / w, (v.y + v.height) / h))
-        }
+        val zones = blocks.map { it.tag as Zone }
         customZones = zones
         Toast.makeText(this, "Saved ${zones.size} area(s)", Toast.LENGTH_SHORT).show()
         finish()

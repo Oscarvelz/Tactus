@@ -34,6 +34,15 @@ var Context.panelGuard: Boolean
     get() = sp().getBoolean("panel_guard", true)
     set(v) { sp().edit().putBoolean("panel_guard", v).apply() }
 
+/** Block the power menu while locked (Oscar's choice, 2026-12-19: this one
+ *  only, not the keep-screen-on switch). Off by default. While the lock is
+ *  up, the accessibility service closes the power menu the moment it
+ *  appears, so the phone cannot be powered off or restarted past the lock.
+ *  It cannot stop a forced hardware power off; no app can. */
+var Context.powerMenuGuard: Boolean
+    get() = sp().getBoolean("power_menu_guard", false)
+    set(v) { sp().edit().putBoolean("power_menu_guard", v).apply() }
+
 /** The fixed bubble in the bottom-left corner: the door that is always there,
  *  tap to lock when open, counted taps to unlock when locked. */
 var Context.bubbleEnabled: Boolean

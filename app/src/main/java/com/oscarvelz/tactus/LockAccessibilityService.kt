@@ -24,6 +24,10 @@ import android.widget.Toast
  *    one early dismiss gets swallowed on some phones. A thin strip in the
  *    accessibility layer also sits over the top edge, where the pull begins,
  *    and eats that gesture before it becomes a pull.
+ * 4. Power menu guard (opt-in): while locked, the moment the power menu
+ *    appears, close it with the back action, on the same three-shot rhythm,
+ *    so the phone cannot be powered off or restarted past the lock. It
+ *    cannot stop a forced hardware power off; no app can.
  * It reads no screen content (canRetrieveWindowContent is false) and collects nothing.
  */
 class LockAccessibilityService : AccessibilityService() {
@@ -40,6 +44,7 @@ class LockAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pendingUnlock: Runnable? = null
     private var lastPanelAt = 0L
+    private var lastPowerAt = 0L
     private var topStrip: View? = null
     private var polling = false
 
@@ -115,13 +120,25 @@ class LockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         syncStrip()
-        if (event == null || !lockActive || !panelGuard) return
+        if (event == null || !lockActive) return
         if (Build.VERSION.SDK_INT < 31) return
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
         if (event.packageName?.toString() != "com.android.systemui") return
         val now = System.currentTimeMillis()
+        // The power menu guard judges first, on its own signature, so its
+        // shots are not spent by the panel guard's throttle.
+        if (powerMenuGuard && isPowerMenuEvent(event)) {
+            if (now - lastPowerAt >= 900) {
+                lastPowerAt = now
+                closePowerMenu()
+                handler.postDelayed({ closePowerMenu() }, 180)
+                handler.postDelayed({ closePowerMenu() }, 450)
+            }
+            return
+        }
+        if (!panelGuard) return
         if (now - lastPanelAt < 900) return
         lastPanelAt = now
         // The shade takes a few hundred ms to open; dismiss across the whole
@@ -129,6 +146,21 @@ class LockAccessibilityService : AccessibilityService() {
         dismissShade()
         handler.postDelayed({ dismissShade() }, 180)
         handler.postDelayed({ dismissShade() }, 450)
+    }
+
+    /** The power menu's signature: the system UI's global actions window,
+     *  named by its class on stock Android and Samsung alike, or carrying
+     *  its own words. Judged on the event only; no screen content is read. */
+    private fun isPowerMenuEvent(event: AccessibilityEvent): Boolean {
+        val cls = event.className?.toString()?.lowercase() ?: ""
+        if (cls.contains("globalactions")) return true
+        val words = listOf("power off", "restart", "emergency", "apagar", "reiniciar", "emergencia")
+        val texts = event.text.joinToString(" ").lowercase()
+        return words.any { texts.contains(it) }
+    }
+
+    private fun closePowerMenu() {
+        try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (e: Exception) { /* not available */ }
     }
 
     private fun dismissShade() {

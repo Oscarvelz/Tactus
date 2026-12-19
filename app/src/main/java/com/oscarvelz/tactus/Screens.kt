@@ -122,7 +122,18 @@ class ScreenActivity : Activity() {
         root.addView(switchCard("Keep screen on while locked", keepScreenOn) { keepScreenOn = it })
         root.addView(switchCard("Show the center seal when the screen is touched", showBlockIcon) { showBlockIcon = it })
         root.addView(switchCard("Block the notification panel while locked", panelGuard) { panelGuard = it })
+        root.addView(switchCard("Block the power menu while locked", powerMenuGuard) { powerMenuGuard = it })
         root.addView(switchCard("Disable volume keys while locked", disableVolumeKeys) { disableVolumeKeys = it })
+
+        val powerNote = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = card(fill = pal().sunken, border = pal().borderQuiet, radiusDp = 16); padAll(16, 14, 16, 14)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
+        }
+        powerNote.addView(TextView(this).apply {
+            text = "Blocking the power menu works through the accessibility service and closes the menu the moment it appears, Emergency option included. Holding the power button down for about ten seconds forces the phone off at the hardware level; no app can stop that."
+            tSecondary()
+        })
+        root.addView(powerNote)
 
         root.addView(sectionLabel("MY ZONES"))
         val zonesCard = LinearLayout(this).apply {

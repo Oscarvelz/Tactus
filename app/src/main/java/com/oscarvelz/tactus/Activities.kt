@@ -134,6 +134,9 @@ class SurvivalActivity : Activity() {
  * live inside the frame and save fractions of it, so a block lands on the
  * locked screen where it was drawn. Before the frame, fractions were of the
  * canvas under the toolbar and every zone landed lower than drawn.
+ * Bigger, Smaller and Delete stay hidden until a block exists: a button that
+ * changes nothing when touched does not belong on the surface (Oscar,
+ * 2026-12-19, caught on his capture of the wrapped page).
  */
 class CustomAreaActivity : Activity() {
     private lateinit var stage: FrameLayout
@@ -141,6 +144,9 @@ class CustomAreaActivity : Activity() {
     private lateinit var hint: TextView
     private val blocks = mutableListOf<View>()
     private var selected: View? = null
+    private lateinit var btnBigger: Button
+    private lateinit var btnSmaller: Button
+    private lateinit var btnDelete: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -166,10 +172,14 @@ class CustomAreaActivity : Activity() {
             setOnClickListener { onClick() }
         }
         fun btnLp(first: Boolean) = LinearLayout.LayoutParams(0, dp(46), 1f).apply { if (!first) leftMargin = dp(8) }
+        btnBigger = trayBtn("Bigger") { resizeSelected(1.2f) }
+        btnSmaller = trayBtn("Smaller") { resizeSelected(0.85f) }
+        btnDelete = trayBtn("Delete") { deleteSelected() }
+        listOf(btnBigger, btnSmaller, btnDelete).forEach { it.visibility = View.GONE }
         row.addView(trayBtn("Add") { addBlock() }, btnLp(true))
-        row.addView(trayBtn("Bigger") { resizeSelected(1.2f) }, btnLp(false))
-        row.addView(trayBtn("Smaller") { resizeSelected(0.85f) }, btnLp(false))
-        row.addView(trayBtn("Delete") { deleteSelected() }, btnLp(false))
+        row.addView(btnBigger, btnLp(false))
+        row.addView(btnSmaller, btnLp(false))
+        row.addView(btnDelete, btnLp(false))
         row.addView(trayBtn("Save", save = true) { save() }, btnLp(false))
         tray.addView(row)
         tray.addView(TextView(this).apply {
@@ -324,7 +334,14 @@ class CustomAreaActivity : Activity() {
     }
 
     private fun refreshHint() {
-        hint.visibility = if (blocks.isEmpty()) View.VISIBLE else View.GONE
+        val has = blocks.isNotEmpty()
+        hint.visibility = if (has) View.GONE else View.VISIBLE
+        // The block tools exist only while a block does. With no block they
+        // would change nothing when touched, so they are not on the surface.
+        val vis = if (has) View.VISIBLE else View.GONE
+        btnBigger.visibility = vis
+        btnSmaller.visibility = vis
+        btnDelete.visibility = vis
     }
 
     private fun save() {

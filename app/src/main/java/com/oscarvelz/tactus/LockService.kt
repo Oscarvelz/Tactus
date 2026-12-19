@@ -813,7 +813,15 @@ class LockService : Service() {
     private fun realScreenSize(): Pair<Int, Int> {
         val wmgr = getSystemService(WindowManager::class.java)
         return if (Build.VERSION.SDK_INT >= 30) {
-            val b = wmgr.currentWindowMetrics.bounds
+            // MAXIMUM window metrics, never the current ones (Oscar's
+            // report, 2026-12-19): currentWindowMetrics hands a service
+            // the application area WITHOUT the system bars, so the lock
+            // stopped above the bottom gesture strip and that strip
+            // stayed alive to the touch, the phone's own control free
+            // under the lock. The maximum bounds are the physical
+            // display whole, gesture strip and status bar included,
+            // which is what a lock has to cover.
+            val b = wmgr.maximumWindowMetrics.bounds
             b.width() to b.height()
         } else {
             @Suppress("DEPRECATION") val p = android.graphics.Point()

@@ -7,8 +7,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -17,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -172,7 +175,58 @@ class LockService : Service() {
         // app is a trip he should never have to make. With the choice off,
         // the lock is total and the centre seal is the way back.
         if (bubbleEnabled && bubbleUnlock) showLockedBubble() else removeBubble()
+        armRelightGuard()
         Persistence.armWatchdog(this)
+    }
+
+    // ---- The relight guard (Oscar, 2026-12-20) ----
+    // The power button's single click never reaches any app; Android keeps
+    // it. What can be taken from the click is its result: while locked and
+    // this guard is on, the moment the screen goes off, by that click or by
+    // its own timeout, a wake lock with ACQUIRE_CAUSES_WAKEUP lights it
+    // again, and what the light finds is the lock. The screen may blink;
+    // it does not stay off.
+
+    private var screenOffReceiver: BroadcastReceiver? = null
+    private var relightLock: PowerManager.WakeLock? = null
+
+    private fun armRelightGuard() {
+        if (!screenRelight || screenOffReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (lockActive && screenRelight) relightScreen()
+            }
+        }
+        try {
+            registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+            screenOffReceiver = receiver
+        } catch (_: Exception) { /* the lock itself stands without the guard */ }
+    }
+
+    private fun disarmRelightGuard() {
+        screenOffReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: Exception) { /* already gone */ }
+        }
+        screenOffReceiver = null
+        relightLock?.let { if (it.isHeld) it.release() }
+        relightLock = null
+    }
+
+    private fun relightScreen() {
+        try {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            relightLock?.let { if (it.isHeld) it.release() }
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "tactus:relight"
+            )
+            wl.setReferenceCounted(false)
+            wl.acquire(5_000L)
+            relightLock = wl
+        } catch (_: Exception) { /* best effort; the lock itself stands */ }
     }
 
     /** The context that hosts the lock's windows: the accessibility service
@@ -1016,6 +1070,7 @@ class LockService : Service() {
         sealHolding = false
         tapCount = 0
         windowEndAt = 0L
+        disarmRelightGuard()
         isRunning = false
     }
 

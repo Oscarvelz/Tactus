@@ -123,6 +123,7 @@ class ScreenActivity : Activity() {
         root.addView(switchCard("Show the center seal when the screen is touched", showBlockIcon) { showBlockIcon = it })
         root.addView(switchCard("Block the notification panel while locked", panelGuard) { panelGuard = it })
         root.addView(switchCard("Block the power menu while locked", powerMenuGuard) { powerMenuGuard = it })
+        root.addView(switchCard("Turn the screen back on if it goes off while locked", screenRelight) { screenRelight = it })
         root.addView(switchCard("Disable volume keys while locked", disableVolumeKeys) { disableVolumeKeys = it })
 
         val powerNote = LinearLayout(this).apply {
@@ -132,6 +133,10 @@ class ScreenActivity : Activity() {
         powerNote.addView(TextView(this).apply {
             text = "Blocking the power menu works through the accessibility service and closes the menu the moment it appears, Emergency option included. Holding the power button down for about ten seconds forces the phone off at the hardware level; no app can stop that."
             tSecondary()
+        })
+        powerNote.addView(TextView(this).apply {
+            text = "The power button's single click cannot be blocked; it never reaches any app. With the relight on, the screen lights again the moment it goes off, by that click or by its own timeout, so while locked it does not stay off. That costs battery."
+            tSecondary(); setPadding(0, dp(8), 0, 0)
         })
         root.addView(powerNote)
 

@@ -43,6 +43,15 @@ var Context.powerMenuGuard: Boolean
     get() = sp().getBoolean("power_menu_guard", false)
     set(v) { sp().edit().putBoolean("power_menu_guard", v).apply() }
 
+/** Relight guard (Oscar, 2026-12-20): while locked, if the screen goes off,
+ *  turn it back on at once, so the power button's single click gains
+ *  nothing. The click itself cannot be blocked; it never reaches any app.
+ *  Off by default; while it is on, the screen does not stay off while
+ *  locked, which costs battery. */
+var Context.screenRelight: Boolean
+    get() = sp().getBoolean("screen_relight", false)
+    set(v) { sp().edit().putBoolean("screen_relight", v).apply() }
+
 /** The fixed bubble in the bottom-left corner: the door that is always there,
  *  tap to lock when open, counted taps to unlock when locked. */
 var Context.bubbleEnabled: Boolean

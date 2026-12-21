@@ -26,7 +26,7 @@ import kotlin.math.sin
  * Readiness, the Seal, what gets locked — and four doors with icons
  * that hold every other setting in its own room. No long scroll.
  */
-class MainActivity : Activity() {
+class MainActivity : ThemedActivity() {
 
     private lateinit var seal: SealView
     private lateinit var stateLabel: TextView

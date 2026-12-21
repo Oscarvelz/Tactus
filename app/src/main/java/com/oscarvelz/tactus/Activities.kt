@@ -22,7 +22,7 @@ import android.widget.Toast
  * The survival screen: why touch locks disappear, and the doors that stop it.
  * The original app explains this in text. We show the live battery state and open the real settings.
  */
-class SurvivalActivity : Activity() {
+class SurvivalActivity : ThemedActivity() {
     private var permRefresh: (() -> Unit)? = null
 
     override fun onResume() {
@@ -138,7 +138,7 @@ class SurvivalActivity : Activity() {
  * changes nothing when touched does not belong on the surface (Oscar,
  * 2026-12-19, caught on his capture of the wrapped page).
  */
-class CustomAreaActivity : Activity() {
+class CustomAreaActivity : ThemedActivity() {
     private lateinit var stage: FrameLayout
     private lateinit var frame: FrameLayout
     private lateinit var hint: TextView

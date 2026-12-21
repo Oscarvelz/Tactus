@@ -23,7 +23,7 @@ private fun Activity.roomRoot(): LinearLayout {
     return root
 }
 
-class UnlockActivity : Activity() {
+class UnlockActivity : ThemedActivity() {
     private val methods = listOf("BOTH", "SEAL", "VOLUME")
     private val methodNames = listOf("Seal + volume key", "Center seal only", "Volume key only")
     private lateinit var gestureCard: View
@@ -114,7 +114,7 @@ class UnlockActivity : Activity() {
     }
 }
 
-class ScreenActivity : Activity() {
+class ScreenActivity : ThemedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = roomRoot()
@@ -157,7 +157,7 @@ class ScreenActivity : Activity() {
     }
 }
 
-class AppearanceActivity : Activity() {
+class AppearanceActivity : ThemedActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = roomRoot()

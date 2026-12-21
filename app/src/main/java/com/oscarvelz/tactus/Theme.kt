@@ -1,7 +1,9 @@
 package com.oscarvelz.tactus
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
+import android.os.Bundle
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.View
@@ -52,6 +54,31 @@ var Context.themeId: String
     set(v) { sp().edit().putString("theme_id", v).apply() }
 
 fun Context.pal(): Palette = if (themeId == "NAVY") NAVY else GOLD
+
+/**
+ * Every screen's base. A screen's surfaces are painted once, at creation,
+ * in the palette of that moment, while drawn pieces (the seal, the glyphs)
+ * read the palette live. Without a guard, a screen built under one theme
+ * and resumed under the other stands split: half wearing each palette
+ * (Oscar's two captures, 2026-12-20: gold home under navy, then navy seal
+ * over a gold home). The guard remembers the theme the screen was built
+ * under and recreates the screen when it resumes under a different one,
+ * so a theme change lands everywhere, in both directions.
+ */
+abstract class ThemedActivity : Activity() {
+    private var builtTheme: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        builtTheme = themeId
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val built = builtTheme
+        if (built != null && built != themeId) recreate()
+    }
+}
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 

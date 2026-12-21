@@ -15,8 +15,11 @@ import kotlin.math.min
  * pale silver-blue shield outline and a solid keyhole at its heart. Drawn,
  * never an image, so it stays crisp at every size from the 36 dp header
  * medallion to the centre unlock door. The shield's line carries the state:
- * bright and solid when locked, breathing softly when ready. The mark keeps
- * its navy glass in both themes, exactly as the chosen mockup shows it.
+ * bright and solid when locked, breathing softly when ready. The mark's
+ * glass wears the theme: navy keeps the chosen mockup's face exactly, and
+ * gold wears obsidian glass with a gold rim and line (Oscar's ruling,
+ * 2026-12-20: the theme changes the seal's colour too; nothing stays blue
+ * under gold, nor gold under navy).
  */
 class SealView(ctx: Context) : View(ctx) {
 
@@ -38,14 +41,26 @@ class SealView(ctx: Context) : View(ctx) {
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
+    // The medallion's face, one per theme: glass deep, mid and light, the
+    // chrome and its dimmer half, the line colour, and the unfilled segment.
+    private class Face(
+        val deep: Int, val mid: Int, val light: Int,
+        val chrome: Int, val chromeDim: Int, val line: Int, val segOff: Int
+    )
+
     // The chosen mockup's own colours: navy glass, chrome, silver-blue line.
-    private val navyDeep = 0xFF0A142E.toInt()
-    private val navyMid = 0xFF16264A.toInt()
-    private val navyLight = 0xFF2A3D6B.toInt()
-    private val silver = 0xFFD7E1F2.toInt()
-    private val silverDim = 0xFF8FA5CC.toInt()
-    private val line = 0xFFA9C0FA.toInt()
-    private val segOff = 0xFF3D5480.toInt()
+    private val navyFace = Face(
+        0xFF0A142E.toInt(), 0xFF16264A.toInt(), 0xFF2A3D6B.toInt(),
+        0xFFD7E1F2.toInt(), 0xFF8FA5CC.toInt(), 0xFFA9C0FA.toInt(), 0xFF3D5480.toInt()
+    )
+    // Obsidian glass: warm dark glass lit bronze at the top, a gold rim and
+    // line, pale gold where the chrome sits in the navy face.
+    private val goldFace = Face(
+        0xFF0C0A07.toInt(), 0xFF1D1811.toInt(), 0xFF3A3122.toInt(),
+        0xFFF2E3B6.toInt(), 0xFF9A7F3F.toInt(), 0xFFE3C878.toInt(), 0xFF4A3E22.toInt()
+    )
+
+    private fun face(): Face = if (context.themeId == "NAVY") navyFace else goldFace
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -53,6 +68,10 @@ class SealView(ctx: Context) : View(ctx) {
         val cx = w / 2f; val cy = h / 2f
         val r = min(w, h) / 2f
         val pulse = kotlin.math.sin(animPhase * 2 * Math.PI).toFloat()
+        // The face's colours, local names over the drawing's own vocabulary.
+        val f = face()
+        val navyLight = f.light; val navyMid = f.mid; val navyDeep = f.deep
+        val silver = f.chrome; val silverDim = f.chromeDim; val line = f.line; val segOff = f.segOff
 
         // The glass disc: lighter toward the top-left, deep at the edge.
         p.style = Paint.Style.FILL

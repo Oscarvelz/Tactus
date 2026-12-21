@@ -193,7 +193,7 @@ class AppearanceActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
         }
         note.addView(TextView(this).apply {
-            text = "One design, two palettes. Gold follows the icon; navy keeps the deep blue the idea came from. Every screen, the seal and the lock itself wear the theme you choose."
+            text = "One design, two palettes. Every screen, the seal and the lock itself wear the theme you choose."
             tSecondary()
         })
         root.addView(note)

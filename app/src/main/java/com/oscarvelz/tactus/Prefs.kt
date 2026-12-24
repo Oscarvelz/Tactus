@@ -34,6 +34,16 @@ var Context.panelGuard: Boolean
     get() = sp().getBoolean("panel_guard", true)
     set(v) { sp().edit().putBoolean("panel_guard", v).apply() }
 
+/** While locked, close the Recents and split screen surfaces the moment
+ *  they appear (Oscar's report, 2026-12-24: a split screen was created
+ *  over the lock). Those surfaces are hosted by the launcher and the
+ *  system, in layers above the lock's windows, so the lock's own windows
+ *  cannot eat their touches; the accessibility guard closes them
+ *  instead. On by default, like the panel guard. */
+var Context.recentsGuard: Boolean
+    get() = sp().getBoolean("recents_guard", true)
+    set(v) { sp().edit().putBoolean("recents_guard", v).apply() }
+
 /** Block the power menu while locked (Oscar's choice, 2026-12-19: this one
  *  only, not the keep-screen-on switch). Off by default. While the lock is
  *  up, the accessibility service closes the power menu the moment it

@@ -15,7 +15,7 @@ import android.widget.Toast
 
 
 /**
- * Three jobs only:
+ * Its jobs:
  * 1. Volume hold unlock: while locked, holding either volume key for the set time unlocks.
  *    A 10 second hold is always honoured as the emergency rescue, whatever the settings say.
  * 2. Swallow volume key presses while locked, if the user asked for hardware keys disabled.
@@ -28,6 +28,12 @@ import android.widget.Toast
  *    appears, close it with the back action, on the same three-shot rhythm,
  *    so the phone cannot be powered off or restarted past the lock. It
  *    cannot stop a forced hardware power off; no app can.
+ * 5. Recents and split screen guard: while locked, the moment the Recents
+ *    view or the split screen app picker appears, close it. Those surfaces
+ *    are hosted by the launcher and the system in layers above the lock's
+ *    windows (Oscar's report, 2026-12-24: a split screen was created over
+ *    the lock), so the lock cannot eat their touches; the guard answers
+ *    with the back action and the recents toggle on the same rhythm.
  * It reads no screen content (canRetrieveWindowContent is false) and collects nothing.
  */
 class LockAccessibilityService : AccessibilityService() {
@@ -45,6 +51,7 @@ class LockAccessibilityService : AccessibilityService() {
     private var pendingUnlock: Runnable? = null
     private var lastPanelAt = 0L
     private var lastPowerAt = 0L
+    private var lastRecentsAt = 0L
     private var topStrip: View? = null
     private var polling = false
 
@@ -125,11 +132,11 @@ class LockAccessibilityService : AccessibilityService() {
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return
-        if (event.packageName?.toString() != "com.android.systemui") return
+        val pkg = event.packageName?.toString() ?: return
         val now = System.currentTimeMillis()
         // The power menu guard judges first, on its own signature, so its
         // shots are not spent by the panel guard's throttle.
-        if (powerMenuGuard && isPowerMenuEvent(event)) {
+        if (pkg == "com.android.systemui" && powerMenuGuard && isPowerMenuEvent(event)) {
             if (now - lastPowerAt >= 900) {
                 lastPowerAt = now
                 closePowerMenu()
@@ -138,6 +145,21 @@ class LockAccessibilityService : AccessibilityService() {
             }
             return
         }
+        // The recents and split screen guard judges next, on its own
+        // packages: the launcher and the multiwindow service host those
+        // surfaces, not the system UI.
+        if (recentsGuard && isRecentsEvent(event, pkg)) {
+            if (now - lastRecentsAt >= 900) {
+                lastRecentsAt = now
+                closeRecents()
+                handler.postDelayed({
+                    try { performGlobalAction(GLOBAL_ACTION_RECENTS) } catch (_: Exception) { /* not available */ }
+                }, 180)
+                handler.postDelayed({ closeRecents() }, 450)
+            }
+            return
+        }
+        if (pkg != "com.android.systemui") return
         if (!panelGuard) return
         if (now - lastPanelAt < 900) return
         lastPanelAt = now
@@ -160,6 +182,29 @@ class LockAccessibilityService : AccessibilityService() {
     }
 
     private fun closePowerMenu() {
+        try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (e: Exception) { /* not available */ }
+    }
+
+    /** The Recents and split screen signature: a window from the system UI,
+     *  the launcher or the multiwindow service whose class names the
+     *  recents, overview or split surfaces, or whose own words name the
+     *  app picker. Judged on the event only; no screen content is read. */
+    private fun isRecentsEvent(event: AccessibilityEvent, pkg: String): Boolean {
+        if (pkg != "com.android.systemui" &&
+            pkg != "com.sec.android.app.launcher" &&
+            pkg != "com.samsung.android.multiwindow" &&
+            pkg != "com.android.launcher3" &&
+            pkg != "com.google.android.apps.nexuslauncher") return false
+        val cls = event.className?.toString()?.lowercase() ?: ""
+        if (cls.contains("recent") || cls.contains("overview") ||
+            cls.contains("quickstep") || cls.contains("split") ||
+            cls.contains("multiwindow")) return true
+        val words = listOf("select app", "split screen", "open in split", "seleccionar", "pantalla dividida")
+        val texts = event.text.joinToString(" ").lowercase()
+        return words.any { texts.contains(it) }
+    }
+
+    private fun closeRecents() {
         try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (e: Exception) { /* not available */ }
     }
 

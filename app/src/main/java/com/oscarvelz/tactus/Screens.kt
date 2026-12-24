@@ -122,6 +122,7 @@ class ScreenActivity : ThemedActivity() {
         root.addView(switchCard("Keep screen on while locked", keepScreenOn) { keepScreenOn = it })
         root.addView(switchCard("Show the center seal when the screen is touched", showBlockIcon) { showBlockIcon = it })
         root.addView(switchCard("Block the notification panel while locked", panelGuard) { panelGuard = it })
+        root.addView(switchCard("Block split screen and Recents while locked", recentsGuard) { recentsGuard = it })
         root.addView(switchCard("Block the power menu while locked", powerMenuGuard) { powerMenuGuard = it })
         root.addView(switchCard("Turn the screen back on if it goes off while locked", screenRelight) { screenRelight = it })
         root.addView(switchCard("Disable volume keys while locked", disableVolumeKeys) { disableVolumeKeys = it })
